@@ -135,14 +135,13 @@ def generate_signal(df):
 
         # Strong reversal candle
 
-   strong = (
-    reversal_body >= previous_body
+   strong = (reversal_body >= previous_body
     and reversal_range >= previous_range
     and reversal_body >= reversal_range * 0.5
 )
 
-        if not strong:
-            continue
+   if not strong:
+       continue
 
         # Identify reversal direction and location
         bullish = (
