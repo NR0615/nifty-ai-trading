@@ -134,6 +134,98 @@ def generate_signal(df):
     df["atr"] = calculate_atr(df)
 
     # =================================
+    # OPENING REVERSAL: 9:15 AM TO 10:45 AM IST
+    # =================================
+
+    # This special one-candle confirmation is checked only for the
+    # latest completed candle, and only if that candle finished by 10:45.
+    latest = df.iloc[-1]
+    latest_start = pd.Timestamp(latest["timestamp"])
+    if latest_start.tzinfo is None:
+        latest_start = latest_start.tz_localize("UTC")
+    latest_start_ist = latest_start.tz_convert("Asia/Kolkata")
+    latest_end_ist = latest_start_ist + pd.Timedelta(minutes=10)
+
+    if (
+        latest_start_ist.time() >= pd.Timestamp("09:15").time()
+        and latest_end_ist.time() <= pd.Timestamp("10:45").time()
+        and latest_start_ist.date() == latest_end_ist.date()
+    ):
+        opening_history = df.iloc[-LOOKBACK-1:-1]
+        previous_opening_candle = df.iloc[-2]
+
+        if len(opening_history) == LOOKBACK:
+            opening_support = float(opening_history["low"].min())
+            opening_resistance = float(opening_history["high"].max())
+            opening_atr = float(df["atr"].iloc[-1])
+            opening_tolerance = opening_atr * TOLERANCE_ATR
+
+            opening_body = abs(float(latest["close"]) - float(latest["open"]))
+            opening_range = float(latest["high"]) - float(latest["low"])
+            previous_body = abs(
+                float(previous_opening_candle["close"])
+                - float(previous_opening_candle["open"])
+            )
+            previous_range = (
+                float(previous_opening_candle["high"])
+                - float(previous_opening_candle["low"])
+            )
+
+            # Keep the existing strong-candle requirements.
+            opening_is_strong = (
+                opening_body > 0
+                and opening_range > 0
+                and opening_body >= previous_body
+                and opening_range >= previous_range
+                and opening_body >= opening_range * 0.5
+            )
+
+            if opening_is_strong:
+                # A strong GREEN candle reversing upward from latest support.
+                if (
+                    latest["close"] > latest["open"]
+                    and latest["low"] >= opening_support - opening_tolerance
+                    and latest["low"] <= opening_support + opening_tolerance
+                ):
+                    opening_entry = float(latest["close"])
+                    opening_stop = float(latest["low"])
+                    opening_risk = opening_entry - opening_stop
+                    if opening_risk > 0:
+                        return {
+                            "signal": "CALL",
+                            "reason": "Strong green opening-session candle reversed upward from the latest support (valid until 10:45 AM IST)",
+                            "entry": opening_entry,
+                            "stop_loss": opening_stop,
+                            "target": opening_entry + opening_risk * RISK_REWARD,
+                            "support": opening_support,
+                            "resistance": opening_resistance,
+                            "risk": opening_risk,
+                            "setup": "Opening Reversal"
+                        }
+
+                # A strong RED candle reversing downward from latest resistance.
+                if (
+                    latest["close"] < latest["open"]
+                    and latest["high"] >= opening_resistance - opening_tolerance
+                    and latest["high"] <= opening_resistance + opening_tolerance
+                ):
+                    opening_entry = float(latest["close"])
+                    opening_stop = float(latest["high"])
+                    opening_risk = opening_stop - opening_entry
+                    if opening_risk > 0:
+                        return {
+                            "signal": "PUT",
+                            "reason": "Strong red opening-session candle reversed downward from the latest resistance (valid until 10:45 AM IST)",
+                            "entry": opening_entry,
+                            "stop_loss": opening_stop,
+                            "target": opening_entry - opening_risk * RISK_REWARD,
+                            "support": opening_support,
+                            "resistance": opening_resistance,
+                            "risk": opening_risk,
+                            "setup": "Opening Reversal"
+                        }
+
+    # =================================
     # METHOD 1: BREAKOUT CONFIRMATION
     # =================================
 
