@@ -134,12 +134,12 @@ def generate_signal(df):
             continue
 
         # Strong reversal candle
-        strong = (
-            reversal_body >= max(previous_body * 1.5, 0.01)
-            and reversal_range >= previous_range * 1.2
-            and reversal_range >= average_range * 1.2
-            and reversal_body >= reversal_range * 0.5
-        )
+
+   strong = (
+    reversal_body >= previous_body
+    and reversal_range >= previous_range
+    and reversal_body >= reversal_range * 0.5
+)
 
         if not strong:
             continue
