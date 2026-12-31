@@ -1,4 +1,3 @@
-
 import streamlit as st
 import pandas as pd
 import requests
@@ -19,12 +18,12 @@ st.set_page_config(
     layout="wide"
 )
 
+
 # =====================================
 # COMPLETED CANDLES
 # =====================================
 
 def get_completed_candles(df):
-
     df = df.copy()
 
     df["timestamp"] = pd.to_datetime(
@@ -33,20 +32,15 @@ def get_completed_candles(df):
 
     now = pd.Timestamp.now(tz="UTC")
 
-    # Upstox candle timestamp is treated as candle start.
+    # Assumes Upstox timestamps represent candle start times.
     df["candle_end"] = (
         df["timestamp"] + pd.Timedelta(minutes=10)
     )
 
-    df = df[
-        df["candle_end"] <= now
-    ].copy()
-
+    df = df[df["candle_end"] <= now].copy()
     df = df.drop(columns=["candle_end"])
 
-    return df.sort_values(
-        "timestamp"
-    ).reset_index(drop=True)
+    return df.sort_values("timestamp").reset_index(drop=True)
 
 
 # =====================================
@@ -54,18 +48,11 @@ def get_completed_candles(df):
 # =====================================
 
 def calculate_atr(df, period=ATR_PERIOD):
-
     previous_close = df["close"].shift(1)
 
     tr1 = df["high"] - df["low"]
-
-    tr2 = abs(
-        df["high"] - previous_close
-    )
-
-    tr3 = abs(
-        df["low"] - previous_close
-    )
+    tr2 = abs(df["high"] - previous_close)
+    tr3 = abs(df["low"] - previous_close)
 
     true_range = pd.concat(
         [tr1, tr2, tr3], axis=1
@@ -77,12 +64,10 @@ def calculate_atr(df, period=ATR_PERIOD):
 
 
 # =====================================
-# SMALL RETEST CONFIRMATION
+# TWO-CANDLE RETEST CONFIRMATION
 # =====================================
 
-
 def small_retest_confirmation(reversal, first_candle, second_candle):
-
     reversal_body = abs(
         reversal["close"] - reversal["open"]
     )
@@ -98,15 +83,16 @@ def small_retest_confirmation(reversal, first_candle, second_candle):
     if reversal_body <= 0:
         return None
 
-    # Both retest candle bodies must be <= 50%
+    # Each retest body must be no more than 50%
+    # of the reversal candle body. Wicks are ignored.
     if first_body > reversal_body * 0.5:
         return None
 
     if second_body > reversal_body * 0.5:
         return None
 
-    # BULLISH:
-    # Red reversal + two green retest candles
+    # Bullish: red reversal, then two green candles
+    # with each close higher than the previous close.
     if (
         reversal["close"] < reversal["open"]
         and first_candle["close"] > first_candle["open"]
@@ -116,8 +102,8 @@ def small_retest_confirmation(reversal, first_candle, second_candle):
     ):
         return "BULLISH_CONFIRMATION"
 
-    # BEARISH:
-    # Green reversal + two red retest candles
+    # Bearish: green reversal, then two red candles
+    # with each close lower than the previous close.
     if (
         reversal["close"] > reversal["open"]
         and first_candle["close"] < first_candle["open"]
@@ -129,47 +115,109 @@ def small_retest_confirmation(reversal, first_candle, second_candle):
 
     return None
 
+
 # =====================================
 # MAIN SIGNAL ENGINE
 # =====================================
 
 def generate_signal(df):
-
     df = df.copy().reset_index(drop=True)
 
-    if len(df) < 2:
+    if len(df) < LOOKBACK + 2:
         return {
             "signal": "WAIT",
-            "reason": "Waiting for market candles"
+            "reason": "Waiting for enough market history to calculate levels"
         }
 
     df["atr"] = calculate_atr(df)
 
-    # Search newest reversal candles first.
-    for i in range(len(df) - 1, 0, -1):
+    # =================================
+    # METHOD 1: BREAKOUT CONFIRMATION
+    # =================================
 
+    # Check the latest completed two-candle pair only.
+    # This avoids returning an old historical breakout.
+    j = len(df) - 2
+
+    breakout = df.iloc[j]
+    breakout_confirmation = df.iloc[j + 1]
+
+    breakout_history = df.iloc[j - LOOKBACK:j]
+
+    resistance = float(breakout_history["high"].max())
+    support = float(breakout_history["low"].min())
+
+    # Bullish breakout:
+    # First candle closes above resistance.
+    # Next candle is green and also closes above resistance.
+    if (
+        breakout["close"] > resistance
+        and breakout_confirmation["close"] > breakout_confirmation["open"]
+        and breakout_confirmation["close"] > resistance
+    ):
+        entry = float(breakout_confirmation["close"])
+        stop_loss = float(breakout["low"])
+        risk = entry - stop_loss
+
+        if risk > 0:
+            return {
+                "signal": "CALL",
+                "reason": "Resistance breakout confirmed by a second green candle",
+                "entry": entry,
+                "stop_loss": stop_loss,
+                "target": entry + risk * RISK_REWARD,
+                "support": support,
+                "resistance": resistance,
+                "risk": risk,
+                "setup": "Breakout"
+            }
+
+    # Bearish breakout:
+    # First candle closes below support.
+    # Next candle is red and also closes below support.
+    if (
+        breakout["close"] < support
+        and breakout_confirmation["close"] < breakout_confirmation["open"]
+        and breakout_confirmation["close"] < support
+    ):
+        entry = float(breakout_confirmation["close"])
+        stop_loss = float(breakout["high"])
+        risk = stop_loss - entry
+
+        if risk > 0:
+            return {
+                "signal": "PUT",
+                "reason": "Support breakdown confirmed by a second red candle",
+                "entry": entry,
+                "stop_loss": stop_loss,
+                "target": entry - risk * RISK_REWARD,
+                "support": support,
+                "resistance": resistance,
+                "risk": risk,
+                "setup": "Breakout"
+            }
+
+    # =================================
+    # METHOD 2: REVERSAL + TWO RETESTS
+    # =================================
+
+    # Search newest reversal setups first.
+    for i in range(len(df) - 3, LOOKBACK, -1):
         reversal = df.iloc[i]
         previous = df.iloc[i - 1]
+
+        history = df.iloc[i - LOOKBACK:i]
+
+        support = float(history["low"].min())
+        resistance = float(history["high"].max())
 
         atr = df["atr"].iloc[i]
 
         if pd.isna(atr) or atr <= 0:
             continue
 
-        # Support and resistance before reversal
-        history = df.iloc[
-            max(0, i - LOOKBACK):i
-        ]
-
-        if history.empty:
-            continue
-
-        support = history["low"].min()
-        resistance = history["high"].max()
-
         tolerance = atr * TOLERANCE_ATR
 
-        # Candle measurements
         reversal_body = abs(
             reversal["close"] - reversal["open"]
         )
@@ -186,18 +234,11 @@ def generate_signal(df):
             previous["high"] - previous["low"]
         )
 
-        if reversal_range <= 0 or reversal_body <= 0:
+        if reversal_body <= 0 or reversal_range <= 0:
             continue
 
-        # Strong reversal: same size or bigger
-        average_range = (
-            df.iloc[max(0, i - 10):i]["high"] -
-            df.iloc[max(0, i - 10):i]["low"]
-        ).mean()
-
-        if pd.isna(average_range):
-            continue
-
+        # Reversal body and total range must be
+        # equal to or larger than the previous candle.
         strong = (
             reversal_body >= previous_body
             and reversal_range >= previous_range
@@ -207,14 +248,14 @@ def generate_signal(df):
         if not strong:
             continue
 
-        # RED candle near support = bullish setup
+        # Red reversal candle near support = bullish setup.
         bullish = (
             reversal["close"] < reversal["open"]
             and reversal["low"] >= support - tolerance
             and reversal["low"] <= support + tolerance
         )
 
-        # GREEN candle near resistance = bearish setup
+        # Green reversal candle near resistance = bearish setup.
         bearish = (
             reversal["close"] > reversal["open"]
             and reversal["high"] >= resistance - tolerance
@@ -224,216 +265,102 @@ def generate_signal(df):
         if not bullish and not bearish:
             continue
 
-        # Wait for confirmation without a candle limit
-        
-        # Wait for two consecutive retest candles
-        for j in range(i + 1, len(df) - 1):
+        # Wait for two consecutive completed retest candles.
+        # No fixed candle-count limit is applied.
+        for k in range(i + 1, len(df) - 1):
+            first_candle = df.iloc[k]
+            second_candle = df.iloc[k + 1]
 
-            first_candle = df.iloc[j]
-            second_candle = df.iloc[j + 1]
-
-            # Invalidate if reversal extreme breaks
-            if (
-                bullish
-                and (
-                    first_candle["low"] < reversal["low"]
-                    or second_candle["low"] < reversal["low"]
-                )
+            # Invalidate if price breaks the reversal extreme.
+            if bullish and (
+                first_candle["low"] < reversal["low"]
+                or second_candle["low"] < reversal["low"]
             ):
-                return {
-                    "signal": "WAIT",
-                    "reason": "Bullish setup invalidated"
-                }
+                break
 
-            if (
-                bearish
-                and (
-                    first_candle["high"] > reversal["high"]
-                    or second_candle["high"] > reversal["high"]
-                )
+            if bearish and (
+                first_candle["high"] > reversal["high"]
+                or second_candle["high"] > reversal["high"]
             ):
-                return {
-                    "signal": "WAIT",
-                    "reason": "Bearish setup invalidated"
-                }
+                break
 
             confirmation_type = small_retest_confirmation(
-                reversal, first_candle, second_candle
+                reversal,
+                first_candle,
+                second_candle
             )
 
             if confirmation_type is None:
                 continue
 
-            # Entry after second retest candle closes
+            # Entry after the second retest candle closes.
             entry = float(second_candle["close"])
 
-            # CALL
             if (
                 bullish
                 and confirmation_type == "BULLISH_CONFIRMATION"
             ):
-
                 stop_loss = float(reversal["low"])
                 risk = entry - stop_loss
 
-                if risk <= 0:
+                if risk > 0:
                     return {
-                        "signal": "WAIT",
-                        "reason": "Invalid CALL risk"
+                        "signal": "CALL",
+                        "reason": "Red reversal at support followed by two small rising green retest candles",
+                        "entry": entry,
+                        "stop_loss": stop_loss,
+                        "target": entry + risk * RISK_REWARD,
+                        "support": support,
+                        "resistance": resistance,
+                        "risk": risk,
+                        "setup": "Reversal"
                     }
 
-                return {
-                    "signal": "CALL",
-                    "reason": "Two bullish retest candles confirmed at support",
-                    "entry": entry,
-                    "stop_loss": stop_loss,
-                    "target": entry + risk * RISK_REWARD,
-                    "support": float(support),
-                    "resistance": float(resistance),
-                    "risk": risk
-                }
-
-            # PUT
             if (
                 bearish
                 and confirmation_type == "BEARISH_CONFIRMATION"
             ):
-
                 stop_loss = float(reversal["high"])
                 risk = stop_loss - entry
 
-                if risk <= 0:
+                if risk > 0:
                     return {
-                        "signal": "WAIT",
-                        "reason": "Invalid PUT risk"
+                        "signal": "PUT",
+                        "reason": "Green reversal at resistance followed by two small falling red retest candles",
+                        "entry": entry,
+                        "stop_loss": stop_loss,
+                        "target": entry - risk * RISK_REWARD,
+                        "support": support,
+                        "resistance": resistance,
+                        "risk": risk,
+                        "setup": "Reversal"
                     }
 
-                return {
-                    "signal": "PUT",
-                    "reason": "Two bearish retest candles confirmed at resistance",
-                    "entry": entry,
-                    "stop_loss": stop_loss,
-                    "target": entry - risk * RISK_REWARD,
-                    "support": float(support),
-                    "resistance": float(resistance),
-                    "risk": risk
-                }
-
-            confirmation = df.iloc[j]
-
-            # Invalidate if reversal extreme breaks
-            if (
-                bullish
-                and confirmation["low"] < reversal["low"]
-            ):
-                return {
-                    "signal": "WAIT",
-                    "reason": "Bullish setup invalidated",
-                    "support": float(support),
-                    "resistance": float(resistance)
-                }
-
-            if (
-                bearish
-                and confirmation["high"] > reversal["high"]
-            ):
-                return {
-                    "signal": "WAIT",
-                    "reason": "Bearish setup invalidated",
-                    "support": float(support),
-                    "resistance": float(resistance)
-                }
-
-            confirmation_type = small_retest_confirmation(
-                reversal, confirmation
-            )
-
-            if confirmation_type is None:
-                continue
-
-            entry = float(confirmation["close"])
-
-            # CALL
-            if (
-                bullish
-                and confirmation_type == "BULLISH_CONFIRMATION"
-            ):
-
-                stop_loss = float(reversal["low"])
-                risk = entry - stop_loss
-
-                if risk <= 0:
-                    return {
-                        "signal": "WAIT",
-                        "reason": "Invalid CALL risk"
-                    }
-
-                return {
-                    "signal": "CALL",
-                    "reason": "Bullish reversal confirmed at support",
-                    "entry": entry,
-                    "stop_loss": stop_loss,
-                    "target": entry + risk * RISK_REWARD,
-                    "support": float(support),
-                    "resistance": float(resistance),
-                    "risk": risk
-                }
-
-            # PUT
-            if (
-                bearish
-                and confirmation_type == "BEARISH_CONFIRMATION"
-            ):
-
-                stop_loss = float(reversal["high"])
-                risk = stop_loss - entry
-
-                if risk <= 0:
-                    return {
-                        "signal": "WAIT",
-                        "reason": "Invalid PUT risk"
-                    }
-
-                return {
-                    "signal": "PUT",
-                    "reason": "Bearish reversal confirmed at resistance",
-                    "entry": entry,
-                    "stop_loss": stop_loss,
-                    "target": entry - risk * RISK_REWARD,
-                    "support": float(support),
-                    "resistance": float(resistance),
-                    "risk": risk
-                }
-
-        # Setup found, confirmation still pending
+        # Latest valid reversal setup is still waiting.
         return {
             "signal": "WAIT",
             "reason": (
-                "Strong bullish reversal detected. "
-                "Waiting for confirmation."
+                "Bullish reversal detected. Waiting for two qualifying green retest candles."
                 if bullish else
-                "Strong bearish reversal detected. "
-                "Waiting for confirmation."
+                "Bearish reversal detected. Waiting for two qualifying red retest candles."
             ),
-            "support": float(support),
-            "resistance": float(resistance)
+            "support": support,
+            "resistance": resistance,
+            "setup": "Reversal"
         }
 
     return {
         "signal": "WAIT",
-        "reason": "No valid strong reversal setup found"
+        "reason": "No valid reversal or latest breakout confirmation found"
     }
 
 
 # =====================================
-# UPSTOX DATA
+# UPSTOX MARKET DATA
 # =====================================
 
 def fetch_market_data():
-
-    token = st.secrets.get(
-        "UPSTOX_ACCESS_TOKEN"
-    )
+    token = st.secrets.get("UPSTOX_ACCESS_TOKEN")
 
     if not token:
         raise ValueError(
@@ -508,17 +435,18 @@ def fetch_market_data():
 
 
 # =====================================
-# DASHBOARD
+# STREAMLIT DASHBOARD
 # =====================================
 
-st.title("📈 NIFTY AI Trading Signal")
+st.title("NIFTY AI Trading Signal")
 
 st.caption(
-    "10-Minute NIFTY 50 | Upstox Market Data"
+    "NIFTY 50 | 10-minute candles | Upstox market data"
 )
 
 st.info(
-    "Analysis only. No automatic trading orders are placed."
+    "Analysis and paper-trading support only. "
+    "This app does not place automatic orders."
 )
 
 if st.button(
@@ -526,21 +454,19 @@ if st.button(
     type="primary",
     use_container_width=True
 ):
-
     try:
-
         with st.spinner("Fetching NIFTY market data..."):
-
             df = fetch_market_data()
 
         st.success("Market data fetched successfully.")
 
-        st.write(
-            "Completed candles:", len(df)
-        )
+        st.write("Completed candles:", len(df))
 
-        if not df.empty:
-
+        if df.empty:
+            st.warning(
+                "No completed 10-minute candles are available yet."
+            )
+        else:
             st.write(
                 "Latest completed candle:",
                 df["timestamp"].iloc[-1]
@@ -549,28 +475,21 @@ if st.button(
             signal = generate_signal(df)
 
             st.divider()
-
             st.subheader("NIFTY AI Signal")
 
             if signal["signal"] == "CALL":
-
-                st.success("🟢 CALL")
-
+                st.success("CALL")
             elif signal["signal"] == "PUT":
-
-                st.error("🔴 PUT")
-
+                st.error("PUT")
             else:
+                st.warning("WAIT")
 
-                st.warning("🟡 WAIT")
+            st.write("**Reason:**", signal["reason"])
 
-            st.write(
-                "**Reason:**",
-                signal["reason"]
-            )
+            if "setup" in signal:
+                st.write("**Setup type:**", signal["setup"])
 
             if signal["signal"] in ["CALL", "PUT"]:
-
                 col1, col2, col3 = st.columns(3)
 
                 col1.metric(
@@ -599,8 +518,7 @@ if st.button(
                 )
 
             st.divider()
-
-            st.subheader("NIFTY Price Chart")
+            st.subheader("NIFTY Closing Price Chart")
 
             chart_data = df.set_index(
                 "timestamp"
@@ -615,20 +533,10 @@ if st.button(
                 use_container_width=True
             )
 
-        else:
-
-            st.warning(
-                "No completed 10-minute candles available yet."
-            )
-
     except Exception as e:
-
-        st.error(
-            f"Error: {str(e)}"
-        )
+        st.error(f"Error: {str(e)}")
 
 else:
-
     st.info(
         "Press the button above to fetch NIFTY market data."
     )
