@@ -271,6 +271,32 @@ def generate_signal(df):
             first_candle = df.iloc[k]
             second_candle = df.iloc[k + 1]
 
+            # The retest must still be at the latest rolling support /
+            # resistance area, not an older level that has been replaced.
+            # Use the most recent LOOKBACK completed candles at each step.
+            first_level_history = df.iloc[max(0, k - LOOKBACK + 1):k + 1]
+            second_level_history = df.iloc[max(0, k + 1 - LOOKBACK + 1):k + 2]
+
+            if len(first_level_history) < LOOKBACK or len(second_level_history) < LOOKBACK:
+                continue
+
+            latest_support_first = float(first_level_history["low"].min())
+            latest_resistance_first = float(first_level_history["high"].max())
+            latest_support_second = float(second_level_history["low"].min())
+            latest_resistance_second = float(second_level_history["high"].max())
+
+            if bullish and (
+                abs(latest_support_first - support) > tolerance
+                or abs(latest_support_second - support) > tolerance
+            ):
+                break
+
+            if bearish and (
+                abs(latest_resistance_first - resistance) > tolerance
+                or abs(latest_resistance_second - resistance) > tolerance
+            ):
+                break
+
             # Invalidate if price breaks the reversal extreme.
             if bullish and (
                 first_candle["low"] < reversal["low"]
