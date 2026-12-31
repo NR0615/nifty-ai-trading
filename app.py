@@ -44,9 +44,11 @@ def calculate_atr(df, period=ATR_PERIOD):
 
 
 def small_retest_confirmation(reversal, next_candle):
+
     reversal_body = abs(
         reversal["close"] - reversal["open"]
     )
+
     next_body = abs(
         next_candle["close"] - next_candle["open"]
     )
@@ -54,17 +56,21 @@ def small_retest_confirmation(reversal, next_candle):
     if reversal_body <= 0:
         return None
 
+    # Confirmation body must be 50% or smaller
+    # Wicks are completely ignored.
     if next_body > reversal_body * 0.5:
         return None
 
+    # RED reversal + GREEN confirmation = BULLISH
     if (
-        reversal["close"] > reversal["open"]
+        reversal["close"] < reversal["open"]
         and next_candle["close"] > next_candle["open"]
     ):
         return "BULLISH_CONFIRMATION"
 
+    # GREEN reversal + RED confirmation = BEARISH
     if (
-        reversal["close"] < reversal["open"]
+        reversal["close"] > reversal["open"]
         and next_candle["close"] < next_candle["open"]
     ):
         return "BEARISH_CONFIRMATION"
