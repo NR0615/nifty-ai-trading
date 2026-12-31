@@ -69,32 +69,10 @@ def calculate_atr(df, period=ATR_PERIOD):
 # TWO-CANDLE RETEST CONFIRMATION
 # =====================================
 
-def small_retest_confirmation(reversal, first_candle, second_candle):
-    reversal_body = abs(
-        reversal["close"] - reversal["open"]
-    )
+def two_candle_retest_confirmation(reversal, first_candle, second_candle):
 
-    first_body = abs(
-        first_candle["close"] - first_candle["open"]
-    )
-
-    second_body = abs(
-        second_candle["close"] - second_candle["open"]
-    )
-
-    if reversal_body <= 0:
-        return None
-
-    # Each retest body must be no more than 50%
-    # of the reversal candle body. Wicks are ignored.
-    if first_body > reversal_body * 0.5:
-        return None
-
-    if second_body > reversal_body * 0.5:
-        return None
-
-    # Bullish: red reversal, then two green candles
-    # with each close higher than the previous close.
+    # Bullish: red reversal, then two green candles.
+    # Each candle must close higher than the previous one.
     if (
         reversal["close"] < reversal["open"]
         and first_candle["close"] > first_candle["open"]
@@ -104,8 +82,8 @@ def small_retest_confirmation(reversal, first_candle, second_candle):
     ):
         return "BULLISH_CONFIRMATION"
 
-    # Bearish: green reversal, then two red candles
-    # with each close lower than the previous close.
+    # Bearish: green reversal, then two red candles.
+    # Each candle must close lower than the previous one.
     if (
         reversal["close"] > reversal["open"]
         and first_candle["close"] < first_candle["open"]
@@ -116,7 +94,6 @@ def small_retest_confirmation(reversal, first_candle, second_candle):
         return "BEARISH_CONFIRMATION"
 
     return None
-
 
 # =====================================
 # MAIN SIGNAL ENGINE
