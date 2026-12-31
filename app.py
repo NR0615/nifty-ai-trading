@@ -305,7 +305,7 @@ if st.button("🔄 Fetch Market Data and Generate Signal"):
                     "timestamp"
                 ).reset_index(drop=True)
 
-                if len(df) < 40:
+                if len(df) < 1:
                     st.warning(
                         "Not enough completed candles for analysis."
                     )
