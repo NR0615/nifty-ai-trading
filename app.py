@@ -5,6 +5,13 @@ import requests
 from urllib.parse import quote
 
 
+st.set_page_config(
+    page_title="NIFTY AI",
+    page_icon="📈",
+    layout="wide"
+)
+
+
 def get_completed_candles(df):
     df = df.copy()
 
@@ -24,11 +31,6 @@ def get_completed_candles(df):
 
     return completed.drop(columns=["candle_end"])
 
-st.set_page_config(page_title="NIFTY AI", page_icon="📈", layout="wide")
-
-st.title("📈 NIFTY AI Trading Assistant")
-st.caption("NIFTY 50 | 10-minute candles")
-
 
 def small_retest_confirmation(reversal, next_candle):
     reversal_range = reversal["high"] - reversal["low"]
@@ -40,14 +42,12 @@ def small_retest_confirmation(reversal, next_candle):
     if next_range >= reversal_range * 0.5:
         return None
 
-    # Bullish small retest
     if (
         reversal["close"] > reversal["open"]
         and next_candle["close"] > next_candle["open"]
     ):
         return "BULLISH_CONFIRMATION"
 
-    # Bearish small retest
     if (
         reversal["close"] < reversal["open"]
         and next_candle["close"] < next_candle["open"]
@@ -56,11 +56,21 @@ def small_retest_confirmation(reversal, next_candle):
 
     return None
 
+
+st.title("📈 NIFTY AI Trading Assistant")
+st.caption("NIFTY 50 | 10-minute candle analysis")
+
+st.info("Waiting for market data connection.")
+
 if st.button("🔄 Fetch NIFTY Market Data"):
+
     try:
         token = st.secrets["UPSTOX_ACCESS_TOKEN"]
 
-        instrument = quote("NSE_INDEX|Nifty 50", safe="")
+        instrument = quote(
+            "NSE_INDEX|Nifty 50", safe=""
+        )
+
         url = (
             "https://api.upstox.com/v3/historical-candle/"
             f"intraday/{instrument}/minutes/10"
@@ -72,14 +82,18 @@ if st.button("🔄 Fetch NIFTY Market Data"):
         }
 
         response = requests.get(
-            url, headers=headers, timeout=20
+            url,
+            headers=headers,
+            timeout=20
         )
 
         if response.status_code == 200:
+
             result = response.json()
             candles = result["data"]["candles"]
 
             if candles:
+
                 df = pd.DataFrame(
                     candles,
                     columns=[
@@ -88,30 +102,52 @@ if st.button("🔄 Fetch NIFTY Market Data"):
                     ]
                 )
 
-df = get_completed_candles(df)
-df = df.sort_values("timestamp")
+                df = get_completed_candles(df)
+                df = df.sort_values("timestamp")
 
-                st.success("Upstox connection successful!")
+                if df.empty:
+                    st.warning(
+                        "No completed 10-minute candles available."
+                    )
+                else:
+                    st.success("Upstox connection successful!")
 
-                st.metric(
-                    "Latest NIFTY Close",
-                    f"{float(df.iloc[-1]['close']):,.2f}"
-                )
+                    st.metric(
+                        "Latest NIFTY Close",
+                        f"{float(df.iloc[-1]['close']):,.2f}"
+                    )
 
-                st.subheader("Recent 10-minute candles")
-                st.dataframe(df.tail(10), use_container_width=True)
+                    st.subheader("Recent completed candles")
+                    st.dataframe(
+                        df.tail(10),
+                        use_container_width=True
+                    )
 
-                st.line_chart(
-                    df.set_index("timestamp")["close"]
-                )
+                    st.line_chart(
+                        df.set_index("timestamp")["close"]
+                    )
+
             else:
                 st.warning("No candle data received.")
+
         else:
-            st.error(f"Upstox error: {response.status_code}")
+            st.error(
+                f"Upstox error: {response.status_code}"
+            )
             st.write(response.text[:1000])
 
     except Exception as e:
         st.error(f"Connection problem: {e}")
 
-else:
-    st.info("Tap Fetch NIFTY Market Data to test your connection.")
+
+st.divider()
+st.subheader("AI Strategy")
+st.write("""
+- Strong bullish and bearish reversal candles
+- Small retest confirmation below 50% candle range
+- Completed 10-minute candles only
+- Automatic support and resistance (next integration)
+- EMA 20 / EMA 50 filter (next integration)
+- Sideways market detection (next integration)
+- CALL / PUT / WAIT (next integration)
+""")
