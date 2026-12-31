@@ -140,13 +140,13 @@ def generate_signal(df):
 
         # Identify reversal direction and location
         bullish = (
-            reversal["close"] > reversal["open"]
+            reversal["close"] < reversal["open"]
             and reversal["low"] >= support - tolerance
             and reversal["low"] <= support + tolerance
         )
 
         bearish = (
-            reversal["close"] < reversal["open"]
+            reversal["close"] > reversal["open"]
             and reversal["high"] >= resistance - tolerance
             and reversal["high"] <= resistance + tolerance
         )
