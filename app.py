@@ -694,4 +694,4 @@ if st.button(
                 if "setup" in historical_signal:
                     st.write("**Setup type:**", historical_signal["setup"])
 
-                if historical_signal[
+                if historical_signal["signal"] in ["CALL", "PUT"]:
