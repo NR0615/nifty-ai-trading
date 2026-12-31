@@ -32,22 +32,30 @@ def get_completed_candles(df):
     return completed.drop(columns=["candle_end"])
 
 
+
 def small_retest_confirmation(reversal, next_candle):
-    reversal_range = reversal["high"] - reversal["low"]
-    next_range = next_candle["high"] - next_candle["low"]
+    reversal_body = abs(
+        reversal["close"] - reversal["open"]
+    )
 
-    if reversal_range <= 0:
+    next_body = abs(
+        next_candle["close"] - next_candle["open"]
+    )
+
+    if reversal_body <= 0:
         return None
 
-    if next_range >= reversal_range * 0.5:
+    if next_body > reversal_body * 0.5:
         return None
 
+    # Bullish confirmation
     if (
         reversal["close"] > reversal["open"]
         and next_candle["close"] > next_candle["open"]
     ):
         return "BULLISH_CONFIRMATION"
 
+    # Bearish confirmation
     if (
         reversal["close"] < reversal["open"]
         and next_candle["close"] < next_candle["open"]
