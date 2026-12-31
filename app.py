@@ -695,3 +695,20 @@ if st.button(
                     st.write("**Setup type:**", historical_signal["setup"])
 
                 if historical_signal["signal"] in ["CALL", "PUT"]:
+                    hcol1, hcol2, hcol3 = st.columns(3)
+                    hcol1.metric("Entry", f"{historical_signal['entry']:.2f}")
+                    hcol2.metric("Stop-loss", f"{historical_signal['stop_loss']:.2f}")
+                    hcol3.metric("Target (1:2)", f"{historical_signal['target']:.2f}")
+
+                st.line_chart(
+                    historical_df.set_index("timestamp")[["close"]]
+                )
+
+        st.info(
+            "This date test evaluates the strategy using the selected day's "
+            "candles and reports the signal at the end of that data. It is not "
+            "yet a full trade-by-trade backtest or a verified win-rate calculation."
+        )
+
+    except Exception as e:
+        st.error(f"Historical date test failed: {e}")
