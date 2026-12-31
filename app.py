@@ -2,6 +2,8 @@ import streamlit as st
 import pandas as pd
 import requests
 from urllib.parse import quote
+from datetime import date, timedelta
+from zoneinfo import ZoneInfo
 
 # =====================================
 # SETTINGS
@@ -385,6 +387,62 @@ def generate_signal(df):
 # UPSTOX MARKET DATA
 # =====================================
 
+def fetch_market_data_for_date(selected_date):
+    """Fetch NIFTY 50 10-minute candles for one historical trading date."""
+    token = st.secrets.get("UPSTOX_ACCESS_TOKEN")
+
+    if not token:
+        raise ValueError(
+            "Upstox access token is missing from Streamlit Secrets."
+        )
+
+    instrument = quote("NSE_INDEX|Nifty 50", safe="")
+    date_text = selected_date.strftime("%Y-%m-%d")
+
+    url = (
+        "https://api.upstox.com/v3/historical-candle/"
+        + instrument + "/minutes/10/"
+        + date_text + "/" + date_text
+    )
+
+    headers = {
+        "Accept": "application/json",
+        "Authorization": "Bearer " + token
+    }
+
+    response = requests.get(url, headers=headers, timeout=30)
+    response.raise_for_status()
+
+    result = response.json()
+    candles = result.get("data", {}).get("candles", [])
+
+    if not candles:
+        raise ValueError(
+            "Upstox returned no candles for this date. "
+            "Check that it was a trading day and try another date."
+        )
+
+    df = pd.DataFrame(
+        candles,
+        columns=[
+            "timestamp", "open", "high", "low", "close",
+            "volume", "oi"
+        ]
+    )
+
+    for column in ["open", "high", "low", "close", "volume", "oi"]:
+        df[column] = pd.to_numeric(df[column], errors="coerce")
+
+    df = df.dropna(
+        subset=["timestamp", "open", "high", "low", "close"]
+    )
+
+    # Historical candles are already completed because the selected
+    # trading date is in the past. Sort chronologically.
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    return df.sort_values("timestamp").reset_index(drop=True)
+
+
 def fetch_market_data():
     token = st.secrets.get("UPSTOX_ACCESS_TOKEN")
 
@@ -566,3 +624,74 @@ else:
     st.info(
         "Press the button above to fetch NIFTY market data."
     )
+
+
+# =====================================
+# OPTIONAL HISTORICAL DATE TEST
+# =====================================
+
+st.divider()
+st.header("Optional: Test a Previous Trading Date")
+st.caption(
+    "Choose a past date to fetch that day's NIFTY 50 10-minute candles "
+    "and evaluate the signal rules on the selected session."
+)
+
+india_today = date.today()
+try:
+    india_today = pd.Timestamp.now(tz="Asia/Kolkata").date()
+except Exception:
+    pass
+
+default_test_date = india_today - timedelta(days=1)
+selected_test_date = st.date_input(
+    "Select historical date",
+    value=default_test_date,
+    max_value=default_test_date,
+    help="Choose a previous date. Weekends and market holidays may have no data."
+)
+
+if st.button(
+    "Test Selected Date",
+    use_container_width=True
+):
+    try:
+        with st.spinner("Fetching historical NIFTY candles..."):
+            historical_df = fetch_market_data_for_date(selected_test_date)
+
+        st.success(
+            f"Historical data loaded for {selected_test_date.strftime('%d %b %Y')}."
+        )
+        st.write("Completed 10-minute candles:", len(historical_df))
+
+        if not historical_df.empty:
+            st.write(
+                "First candle:",
+                historical_df["timestamp"].iloc[0]
+            )
+            st.write(
+                "Last candle:",
+                historical_df["timestamp"].iloc[-1]
+            )
+
+            if len(historical_df) < LOOKBACK + 2:
+                st.warning(
+                    "There are not enough candles on this date to calculate "
+                    "the current 20-candle support/resistance levels."
+                )
+            else:
+                historical_signal = generate_signal(historical_df)
+
+                st.subheader("Selected Date Signal Result")
+                if historical_signal["signal"] == "CALL":
+                    st.success("CALL")
+                elif historical_signal["signal"] == "PUT":
+                    st.error("PUT")
+                else:
+                    st.warning("WAIT")
+
+                st.write("**Reason:**", historical_signal["reason"])
+                if "setup" in historical_signal:
+                    st.write("**Setup type:**", historical_signal["setup"])
+
+                if historical_signal[
