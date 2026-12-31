@@ -4,9 +4,12 @@ import pandas as pd
 import requests
 from urllib.parse import quote
 
+
 def get_completed_candles(df):
     df = df.copy()
-    df = get_completed_candles(df, utc=True
+
+    df["timestamp"] = pd.to_datetime(
+        df["timestamp"], utc=True
     )
 
     now = pd.Timestamp.now(tz="UTC")
@@ -15,7 +18,9 @@ def get_completed_candles(df):
         df["timestamp"] + pd.Timedelta(minutes=10)
     )
 
-    completed = df[df["candle_end"] <= now]
+    completed = df[
+        df["candle_end"] <= now
+    ].copy()
 
     return completed.drop(columns=["candle_end"])
 
