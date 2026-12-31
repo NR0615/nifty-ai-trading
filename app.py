@@ -233,7 +233,7 @@ def generate_signal(df):
         if risk > 0:
             return {
                 "signal": "CALL",
-                "reason": "Resistance breakout confirmed by a second green candle",
+                "reason": "Red reversal at support followed by two rising green candles",
                 "entry": entry,
                 "stop_loss": stop_loss,
                 "target": entry + risk * RISK_REWARD,
@@ -258,7 +258,7 @@ def generate_signal(df):
         if risk > 0:
             return {
                 "signal": "PUT",
-                "reason": "Support breakdown confirmed by a second red candle",
+                "reason": "Green reversal at resistance followed by two falling red candles",
                 "entry": entry,
                 "stop_loss": stop_loss,
                 "target": entry - risk * RISK_REWARD,
