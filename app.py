@@ -1,36 +1,70 @@
 
 import streamlit as st
 import pandas as pd
+import requests
+from urllib.parse import quote
 
-st.set_page_config(
-    page_title="NIFTY AI Trading",
-    page_icon="📈",
-    layout="wide"
-)
+st.set_page_config(page_title="NIFTY AI", page_icon="📈", layout="wide")
 
 st.title("📈 NIFTY AI Trading Assistant")
-st.caption("NIFTY 50 | 10-minute candle analysis")
+st.caption("NIFTY 50 | 10-minute candles")
 
-st.info("Dashboard is running. Upstox connection is not configured yet.")
+if st.button("🔄 Fetch NIFTY Market Data"):
+    try:
+        token = st.secrets["UPSTOX_ACCESS_TOKEN"]
 
-col1, col2, col3 = st.columns(3)
+        instrument = quote("NSE_INDEX|Nifty 50", safe="")
+        url = (
+            "https://api.upstox.com/v3/historical-candle/"
+            f"intraday/{instrument}/minutes/10"
+        )
 
-col1.metric("Market", "NIFTY 50")
-col2.metric("AI Signal", "WAIT")
-col3.metric("Timeframe", "10 Minutes")
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}"
+        }
 
-st.subheader("AI Trading Strategy")
+        response = requests.get(
+            url, headers=headers, timeout=20
+        )
 
-st.write("""
-- Automatic support and resistance
-- Strong bullish and bearish reversal candles
-- EMA 20 / EMA 50 trend filter
-- Sideways market detection
-- Entry, stop-loss and 1:2 target
-- CALL / PUT / WAIT signals
-""")
+        if response.status_code == 200:
+            result = response.json()
+            candles = result["data"]["candles"]
 
-st.warning("Live market data is not connected yet. No trading signal is being generated.")
+            if candles:
+                df = pd.DataFrame(
+                    candles,
+                    columns=[
+                        "timestamp", "open", "high",
+                        "low", "close", "volume", "oi"
+                    ]
+                )
 
-st.subheader("Market Analysis")
-st.write("Waiting for Upstox market data connection.")
+                df["timestamp"] = pd.to_datetime(df["timestamp"])
+                df = df.sort_values("timestamp")
+
+                st.success("Upstox connection successful!")
+
+                st.metric(
+                    "Latest NIFTY Close",
+                    f"{float(df.iloc[-1]['close']):,.2f}"
+                )
+
+                st.subheader("Recent 10-minute candles")
+                st.dataframe(df.tail(10), use_container_width=True)
+
+                st.line_chart(
+                    df.set_index("timestamp")["close"]
+                )
+            else:
+                st.warning("No candle data received.")
+        else:
+            st.error(f"Upstox error: {response.status_code}")
+            st.write(response.text[:1000])
+
+    except Exception as e:
+        st.error(f"Connection problem: {e}")
+
+else:
+    st.info("Tap Fetch NIFTY Market Data to test your connection.")
