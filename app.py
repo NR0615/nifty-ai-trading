@@ -141,7 +141,7 @@ if not strong:
      continue
 
         # Identify reversal direction and location
-      bullish = (
+        bullish = (
             reversal["close"] < reversal["open"]
             and reversal["low"] >= support - tolerance
             and reversal["low"] <= support + tolerance
