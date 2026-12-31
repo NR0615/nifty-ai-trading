@@ -9,6 +9,33 @@ st.set_page_config(page_title="NIFTY AI", page_icon="📈", layout="wide")
 st.title("📈 NIFTY AI Trading Assistant")
 st.caption("NIFTY 50 | 10-minute candles")
 
+
+def small_retest_confirmation(reversal, next_candle):
+    reversal_range = reversal["high"] - reversal["low"]
+    next_range = next_candle["high"] - next_candle["low"]
+
+    if reversal_range <= 0:
+        return None
+
+    if next_range >= reversal_range * 0.5:
+        return None
+
+    # Bullish small retest
+    if (
+        reversal["close"] > reversal["open"]
+        and next_candle["close"] > next_candle["open"]
+    ):
+        return "BULLISH_CONFIRMATION"
+
+    # Bearish small retest
+    if (
+        reversal["close"] < reversal["open"]
+        and next_candle["close"] < next_candle["open"]
+    ):
+        return "BEARISH_CONFIRMATION"
+
+    return None
+
 if st.button("🔄 Fetch NIFTY Market Data"):
     try:
         token = st.secrets["UPSTOX_ACCESS_TOKEN"]
