@@ -381,7 +381,7 @@ def generate_signal(df):
             ):
                 break
 
-            confirmation_type = small_retest_confirmation(
+            confirmation_type = two_candle_retest_confirmation(
                 reversal,
                 first_candle,
                 second_candle
