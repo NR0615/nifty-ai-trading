@@ -4,6 +4,21 @@ import pandas as pd
 import requests
 from urllib.parse import quote
 
+def get_completed_candles(df):
+    df = df.copy()
+    df = get_completed_candles(df, utc=True
+    )
+
+    now = pd.Timestamp.now(tz="UTC")
+
+    df["candle_end"] = (
+        df["timestamp"] + pd.Timedelta(minutes=10)
+    )
+
+    completed = df[df["candle_end"] <= now]
+
+    return completed.drop(columns=["candle_end"])
+
 st.set_page_config(page_title="NIFTY AI", page_icon="📈", layout="wide")
 
 st.title("📈 NIFTY AI Trading Assistant")
