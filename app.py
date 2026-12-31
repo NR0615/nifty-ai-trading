@@ -116,8 +116,8 @@ def role_reversal_signal(df):
     )
 
     # Opening support/resistance uses BODY only.
-    opening_support = min(first["open"], first["close"])
-    opening_resistance = max(first["open"], first["close"])
+    opening_support = float(first["low"])
+    opening_resistance = float(first["high"])
 
     # Opening levels are valid until 10:45 AM.
     if latest_time.time() <= pd.Timestamp("10:45").time():
