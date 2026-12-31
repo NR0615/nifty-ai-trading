@@ -88,7 +88,7 @@ if st.button("🔄 Fetch NIFTY Market Data"):
                     ]
                 )
 
-                df = get_completed_candles(df)
+df = get_completed_candles(df)
 df = df.sort_values("timestamp")
 
                 st.success("Upstox connection successful!")
