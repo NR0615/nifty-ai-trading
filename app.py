@@ -65,6 +65,31 @@ def small_retest_confirmation(reversal, next_candle):
     return None
 
 
+def check_support_resistance(df, lookback=20):
+    df = df.copy()
+
+    if len(df) < lookback + 1:
+        return None, None, None
+
+    previous = df.iloc[-lookback-1:-1]
+
+    support = previous["low"].min()
+    resistance = previous["high"].max()
+
+    high_low = df["high"] - df["low"]
+    high_close = abs(df["high"] - df["close"].shift())
+    low_close = abs(df["low"] - df["close"].shift())
+
+    true_range = pd.concat(
+        [high_low, high_close, low_close], axis=1
+    ).max(axis=1)
+
+    atr = true_range.rolling(14).mean().iloc[-1]
+
+    tolerance = atr * 0.2
+
+    return support, resistance, tolerance
+
 st.title("📈 NIFTY AI Trading Assistant")
 st.caption("NIFTY 50 | 10-minute candle analysis")
 
