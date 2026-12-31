@@ -69,10 +69,9 @@ def calculate_atr(df, period=ATR_PERIOD):
 # TWO-CANDLE RETEST CONFIRMATION
 # =====================================
 
+
 def two_candle_retest_confirmation(reversal, first_candle, second_candle):
 
-    # Bullish: red reversal, then two green candles.
-    # Each candle must close higher than the previous one.
     if (
         reversal["close"] < reversal["open"]
         and first_candle["close"] > first_candle["open"]
@@ -82,8 +81,6 @@ def two_candle_retest_confirmation(reversal, first_candle, second_candle):
     ):
         return "BULLISH_CONFIRMATION"
 
-    # Bearish: green reversal, then two red candles.
-    # Each candle must close lower than the previous one.
     if (
         reversal["close"] > reversal["open"]
         and first_candle["close"] < first_candle["open"]
@@ -94,6 +91,102 @@ def two_candle_retest_confirmation(reversal, first_candle, second_candle):
         return "BEARISH_CONFIRMATION"
 
     return None
+
+
+def role_reversal_signal(df):
+
+    if len(df) < 4:
+        return None
+
+    df = df.reset_index(drop=True)
+    latest = df.iloc[-1]
+    confirmation = df.iloc[-1]
+    retest = df.iloc[-2]
+    breakout = df.iloc[-3]
+
+    # First candle of the trading session
+    first = df.iloc[0]
+
+    first_time = pd.Timestamp(first["timestamp"]).tz_convert(
+        "Asia/Kolkata"
+    )
+
+    latest_time = pd.Timestamp(latest["timestamp"]).tz_convert(
+        "Asia/Kolkata"
+    )
+
+    # Opening support/resistance uses BODY only.
+    opening_support = min(first["open"], first["close"])
+    opening_resistance = max(first["open"], first["close"])
+
+    # Opening levels are valid until 10:45 AM.
+    if latest_time.time() <= pd.Timestamp("10:45").time():
+        support = float(opening_support)
+        resistance = float(opening_resistance)
+    else:
+        history = df.iloc[-LOOKBACK-3:-3]
+
+        if len(history) < LOOKBACK:
+            return None
+
+        support = float(history["low"].min())
+        resistance = float(history["high"].max())
+
+    atr = calculate_atr(df).iloc[-1]
+    tolerance = float(atr) * TOLERANCE_ATR
+
+    # Resistance breaks and becomes support.
+    if (
+        breakout["close"] > resistance
+        and retest["low"] <= resistance + tolerance
+        and retest["close"] > resistance
+        and confirmation["close"] > confirmation["open"]
+        and confirmation["close"] > retest["close"]
+    ):
+        entry = float(confirmation["close"])
+        stop = float(retest["low"])
+        risk = entry - stop
+
+        if risk > 0:
+            return {
+                "signal": "CALL",
+                "reason": "Resistance broken, retested as support, and confirmed by two candles",
+                "entry": entry,
+                "stop_loss": stop,
+                "target": entry + risk * RISK_REWARD,
+                "support": resistance,
+                "resistance": resistance,
+                "risk": risk,
+                "setup": "Role Reversal"
+            }
+
+    # Support breaks and becomes resistance.
+    if (
+        breakout["close"] < support
+        and retest["high"] >= support - tolerance
+        and retest["close"] < support
+        and confirmation["close"] < confirmation["open"]
+        and confirmation["close"] < retest["close"]
+    ):
+        entry = float(confirmation["close"])
+        stop = float(retest["high"])
+        risk = stop - entry
+
+        if risk > 0:
+            return {
+                "signal": "PUT",
+                "reason": "Support broken, retested as resistance, and confirmed by two candles",
+                "entry": entry,
+                "stop_loss": stop,
+                "target": entry - risk * RISK_REWARD,
+                "support": support,
+                "resistance": support,
+                "risk": risk,
+                "setup": "Role Reversal"
+            }
+
+    return None
+
 
 # =====================================
 # MAIN SIGNAL ENGINE
@@ -109,6 +202,13 @@ def generate_signal(df):
         }
 
     df["atr"] = calculate_atr(df)
+
+    role_signal = role_reversal_signal(df)
+
+    if role_signal is not None:
+        return role_signal
+
+    # Continue with opening reversal logic...
 
     # =================================
     # OPENING REVERSAL: 9:15 AM TO 10:45 AM IST
