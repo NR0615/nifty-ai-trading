@@ -414,7 +414,6 @@ def find_setups(day_df):
         # ---------------------------------------------
         # Confirmation of a previous setup candle
         # ---------------------------------------------
-
         if pending is not None:
             if pending["direction"] == "CALL":
                 if bullish and c > pending["high"]:
