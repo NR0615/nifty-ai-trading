@@ -1149,10 +1149,23 @@ with tab_backtest:
         m2.metric("Win Rate", f"{win_rate:.2f}%")
         m3.metric("Net Points", f"{net_points:.2f}")
 
+        # Total points accumulated by winning and losing trades.
+        winning_points = results.loc[
+            results["Result"] == "WIN", "P&L Points"
+        ].sum()
+        losing_points = abs(results.loc[
+            results["Result"] == "LOSS", "P&L Points"
+        ].sum())
+
         m4, m5, m6 = st.columns(3)
         m4.metric("Winning Trades", wins)
         m5.metric("Losing Trades", losses)
         m6.metric("Breakeven", breakeven)
+
+        st.markdown("### 🎯 Winning & Losing Points")
+        p1, p2 = st.columns(2)
+        p1.metric("Total Winning Points", f"+{winning_points:.2f}")
+        p2.metric("Total Losing Points", f"-{losing_points:.2f}")
 
         m7, m8 = st.columns(2)
         m7.metric("CALL Trades", calls)
