@@ -678,9 +678,10 @@ def find_opening_rejection_setups(day_df):
     return signals
 
 def get_all_setups(day_df):
-    # Preserve the existing strategy and append the independent new signals.
+    # Preserve all setup types, but allow no more than 3 signals per day.
     signals = find_setups(day_df) + find_opening_rejection_setups(day_df)
-    return sorted(signals, key=lambda item: item["confirmation_time"])
+    signals = sorted(signals, key=lambda item: item["confirmation_time"])
+    return signals[:3]
 
 
 # =========================================================
