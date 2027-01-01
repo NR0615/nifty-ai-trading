@@ -275,8 +275,10 @@ def find_setups(day_df):
         return []
 
     first_index = opening.index[0]
-    support = float(df.iloc[first_index]["low"])
-    resistance = float(df.iloc[first_index]["high"])
+    first = df.iloc[first_index]
+
+    support = float(first["low"])
+    resistance = float(first["high"])
 
     breakout_index = None
     breakdown_index = None
@@ -294,8 +296,9 @@ def find_setups(day_df):
         bullish = c > o
         bearish = c < o
 
-        # Confirm the previous setup using the next candle only.
+        # Confirm pending setup
         if pending is not None:
+
             if pending["direction"] == "CALL":
                 if bullish and c > pending["high"]:
                     entry = c
@@ -335,18 +338,19 @@ def find_setups(day_df):
             pending = None
             continue
 
-        # Breakout must happen before a later retest candle.
+        # Breakout
         if c > resistance:
             breakout_index = i
             breakdown_index = None
             continue
 
+        # Breakdown
         if c < support:
             breakdown_index = i
             breakout_index = None
             continue
 
-        # Resistance breakout followed by retest = CALL.
+        # Resistance breakout retest
         if breakout_index is not None and i > breakout_index:
             if l <= resistance and c > resistance:
                 pending = {
@@ -363,7 +367,7 @@ def find_setups(day_df):
             if c < resistance:
                 breakout_index = None
 
-        # Support breakdown followed by retest = PUT.
+        # Support breakdown retest
         if breakdown_index is not None and i > breakdown_index:
             if h >= support and c < support:
                 pending = {
@@ -380,7 +384,7 @@ def find_setups(day_df):
             if c > support:
                 breakdown_index = None
 
-        # Support bounce = CALL.
+        # Support bounce
         if l <= support and support < c <= resistance:
             pending = {
                 "direction": "CALL",
@@ -392,7 +396,7 @@ def find_setups(day_df):
             }
             continue
 
-        # Resistance rejection = PUT.
+        # Resistance rejection
         if h >= resistance and support <= c < resistance:
             pending = {
                 "direction": "PUT",
@@ -405,6 +409,7 @@ def find_setups(day_df):
             continue
 
     return signals
+
 
         # ---------------------------------------------
         # Confirmation of a previous setup candle
