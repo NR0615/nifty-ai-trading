@@ -853,15 +853,48 @@ def create_chart(df, support=None, resistance=None, setup=None):
             annotation_text="TARGET"
         )
 
+    # Interactive time controls, range slider, and synchronized crosshair.
     fig.update_layout(
         template="plotly_dark" if theme_choice == "Dark" else "plotly_white",
-        height=470,
-        margin=dict(l=5, r=5, t=25, b=5),
-        xaxis_rangeslider_visible=False,
-        legend=dict(orientation="h"),
+        height=560,
+        margin=dict(l=10, r=10, t=55, b=10),
+        hovermode="x unified",
+        dragmode="pan",
+        clickmode="event+select",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
         paper_bgcolor=bg,
         plot_bgcolor=panel,
-        font=dict(color=text)
+        font=dict(color=text),
+        xaxis=dict(
+            title="Time (IST)",
+            type="date",
+            showspikes=True,
+            spikemode="across",
+            spikesnap="cursor",
+            showline=True,
+            rangeslider=dict(visible=True, thickness=0.10),
+            rangeselector=dict(
+                buttons=[
+                    dict(count=30, label="30m", step="minute", stepmode="backward"),
+                    dict(count=1, label="1h", step="hour", stepmode="backward"),
+                    dict(count=2, label="2h", step="hour", stepmode="backward"),
+                    dict(step="all", label="All")
+                ],
+                x=0,
+                y=1.12
+            )
+        ),
+        yaxis=dict(
+            title="NIFTY 50 Price",
+            fixedrange=False,
+            showspikes=True,
+            spikemode="across",
+            spikesnap="cursor"
+        ),
+        modebar=dict(
+            orientation="v",
+            bgcolor="rgba(0,0,0,0)"
+        )
     )
 
     return fig
@@ -983,7 +1016,18 @@ with tab_live:
 
                 st.plotly_chart(
                     create_chart(today_df, support, resistance, setup),
-                    use_container_width=True
+                    use_container_width=True,
+                    config={
+                        "displayModeBar": True,
+                        "displaylogo": False,
+                        "scrollZoom": True,
+                        "doubleClick": "reset",
+                        "modeBarButtonsToAdd": [
+                            "drawline",
+                            "drawopenpath",
+                            "eraseshape"
+                        ]
+                    }
                 )
 
                 st.caption(
