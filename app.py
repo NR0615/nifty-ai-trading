@@ -532,6 +532,101 @@ def find_setups(day_df):
 
                
     
+def find_opening_rejection_setups(day_df):
+    """
+    Separate opening-candle rejection strategy.
+    Confirmation is the immediately following completed candle closing
+    beyond the rejection candle's extreme.
+    """
+    if day_df.empty:
+        return []
+
+    df = day_df.sort_values("timestamp").reset_index(drop=True)
+    opening = df[
+        (df["timestamp"].dt.hour == 9) &
+        (df["timestamp"].dt.minute == 15)
+    ]
+    if opening.empty:
+        return []
+
+    first_index = opening.index[0]
+    first = df.iloc[first_index]
+    opening_high = float(first["high"])
+    opening_low = float(first["low"])
+    pending = None
+    signals = []
+
+    for i in range(first_index + 1, len(df)):
+        candle = df.iloc[i]
+        o, h, l, c = map(float, (
+            candle["open"], candle["high"], candle["low"], candle["close"]
+        ))
+
+        if pending is not None:
+            if pending["direction"] == "PUT":
+                if c < o and c < pending["break_level"]:
+                    entry, sl = c, pending["stop"]
+                    if sl > entry:
+                        signals.append({
+                            "signal": "PUT",
+                            "setup": "Opening candle resistance rejection",
+                            "entry": entry,
+                            "stop": sl,
+                            "target": entry - RR * (sl - entry),
+                            "setup_time": pending["time"],
+                            "confirmation_time": candle["timestamp"],
+                            "support": opening_low,
+                            "resistance": opening_high
+                        })
+            else:
+                if c > o and c > pending["break_level"]:
+                    entry, sl = c, pending["stop"]
+                    if sl < entry:
+                        signals.append({
+                            "signal": "CALL",
+                            "setup": "Opening candle support rejection",
+                            "entry": entry,
+                            "stop": sl,
+                            "target": entry + RR * (entry - sl),
+                            "setup_time": pending["time"],
+                            "confirmation_time": candle["timestamp"],
+                            "support": opening_low,
+                            "resistance": opening_high
+                        })
+
+            # A rejection setup is valid for the next candle only.
+            pending = None
+            continue
+
+        # PUT: rejection from first candle's high.
+        if h >= opening_high and c < opening_high and c < o:
+            pending = {
+                "direction": "PUT",
+                "break_level": l,
+                "stop": h,
+                "time": candle["timestamp"]
+            }
+            continue
+
+        # CALL: rejection from first candle's low (mirror of PUT).
+        if l <= opening_low and c > opening_low and c > o:
+            pending = {
+                "direction": "CALL",
+                "break_level": h,
+                "stop": l,
+                "time": candle["timestamp"]
+            }
+            continue
+
+    return signals
+
+
+def get_all_setups(day_df):
+    # Preserve the existing strategy and append the independent new signals.
+    signals = find_setups(day_df) + find_opening_rejection_setups(day_df)
+    return sorted(signals, key=lambda item: item["confirmation_time"])
+
+
 # =========================================================
 # DAILY BACKTEST ENGINE
 # =========================================================
@@ -619,7 +714,7 @@ def run_backtest(df):
     for _, day_df in df.groupby("date", sort=True):
         day_df = day_df.sort_values("timestamp").reset_index(drop=True)
 
-        setups = find_setups(day_df)
+        setups = get_all_setups(day_df)
         last_exit_time = None
 
         for setup in setups:
@@ -761,7 +856,7 @@ with tab_live:
             if today_df.empty:
                 st.warning("No completed NIFTY candles available today.")
             else:
-                signals = find_setups(today_df)
+                signals = get_all_setups(today_df)
                 setup = signals[-1] if signals else None
 
                 opening = today_df[
@@ -1045,7 +1140,18 @@ with tab_rules:
     - Retest candle closes below support.
     - Next bearish confirmation candle closes below retest candle low.
 
-    ### 6. Risk Management
+    ### 6. Separate Opening Candle Rejection Strategy
+
+    This strategy runs independently alongside the existing strategies.
+
+    - PUT: price reaches the first candle's high and a bearish candle closes below that resistance.
+    - The immediately following completed candle must be bearish and close below the rejection candle's low.
+    - CALL: price reaches the first candle's low and a bullish candle closes above that support.
+    - The immediately following completed candle must be bullish and close above the rejection candle's high.
+    - PUT stop-loss = rejection candle high; CALL stop-loss = rejection candle low.
+    - Entry = confirmation candle close; target = 1:2 risk/reward.
+
+    ### 7. Risk Management
 
     - Risk / Reward = 1:2.
     - CALL stop-loss = setup candle low.
