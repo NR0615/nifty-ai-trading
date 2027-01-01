@@ -1101,7 +1101,9 @@ with tab_live:
                     ])
 
                     numeric_signal_cols = signal_table.select_dtypes(include="number").columns.tolist()
-                    styled_signal_table = signal_table.style.map(
+                    styled_signal_table = signal_table.style.format(
+                        precision=2, subset=numeric_signal_cols
+                    ).map(
                         style_signed_numbers, subset=numeric_signal_cols
                     )
                     st.dataframe(
@@ -1302,7 +1304,9 @@ with tab_backtest:
         st.markdown("### 📋 Complete Trade History")
 
         numeric_result_cols = results.select_dtypes(include="number").columns.tolist()
-        styled_results = results.style.map(
+        styled_results = results.style.format(
+            precision=2, subset=numeric_result_cols
+        ).map(
             style_signed_numbers, subset=numeric_result_cols
         )
         st.dataframe(
