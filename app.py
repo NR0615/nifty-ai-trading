@@ -277,7 +277,7 @@ def current_levels(day_df):
     first = opening.iloc[0]
     support = float(first["low"])
     resistance = float(first["high"])
-    cutoff = first["timestamp"].replace(hour=10, minute=45)
+    cutoff = first["timestamp"].replace(hour=10, minute=5)
 
     for i in range(2, len(df)):
         candle_time = df.iloc[i]["timestamp"]
@@ -319,7 +319,7 @@ def find_setups(day_df):
     first = df.iloc[first_index]
     support = float(first["low"])
     resistance = float(first["high"])
-    cutoff = first["timestamp"].replace(hour=10, minute=45)
+    cutoff = first["timestamp"].replace(hour=10, minute=5)
 
     swing_highs = []
     swing_lows = []
