@@ -296,8 +296,8 @@ def current_levels(day_df):
 def find_setups(day_df):
     """
     Two-sided trend-structure strategy:
-    - Opening wick levels are fixed until 10:45 AM.
-    - After 10:45 AM, confirmed 3-candle swing highs/lows are tracked.
+    - Opening wick levels are fixed until 10:05 AM.
+    - After 10:05 AM, confirmed 3-candle swing highs/lows are tracked.
     - Bullish structure: higher high + higher low, then resistance breakout,
       support retest, bullish confirmation. Generate CALL.
     - Bearish structure: lower high + lower low, then support breakdown,
@@ -336,7 +336,7 @@ def find_setups(day_df):
         c, o = float(candle["close"]), float(candle["open"])
         bullish, bearish = c > o, c < o
 
-        # Opening wick levels remain fixed through 10:45 AM.
+        # Opening wick levels remain fixed through 10:05 AM.
         # Thereafter update levels only from confirmed 3-candle swings.
         if candle["timestamp"] >= cutoff and i >= first_index + 2:
             left, middle, right = df.iloc[i - 2], df.iloc[i - 1], df.iloc[i]
@@ -929,12 +929,12 @@ with tab_rules:
 
     - First 10-minute candle: 09:15–09:25.
     - Full wick high = Resistance; full wick low = Support.
-    - Opening levels remain fixed through 10:45 AM.
-    - From 10:45 AM onward, confirmed swing highs/lows refresh resistance/support.
+    - Opening levels remain fixed through 10:05 AM.
+    - From 10:05 AM onward, confirmed swing highs/lows refresh resistance/support.
 
     ### 2. Bullish Trend Structure → CALL 🟢
 
-    - After 10:45 AM, identify confirmed swing highs and swing lows.
+    - After 10:05 AM, identify confirmed swing highs and swing lows.
     - Require the latest swing high to be higher than the previous swing high.
     - Require the latest swing low to be higher than the previous swing low.
     - Wait for a candle to close above the latest confirmed swing high.
