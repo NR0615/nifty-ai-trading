@@ -260,6 +260,7 @@ def completed_candles(df):
 # =========================================================
 
 
+
 def find_setups(day_df):
     if day_df.empty:
         return []
@@ -277,14 +278,22 @@ def find_setups(day_df):
     first_index = opening.index[0]
     first = df.iloc[first_index]
 
-    # First candle wick levels
+    # Initial support and resistance from first candle wicks
     support = float(first["low"])
     resistance = float(first["high"])
 
     breakout_index = None
     breakdown_index = None
+
+    breakout_level = None
+    breakdown_level = None
+
     pending = None
     signals = []
+
+    # -----------------------------------------
+    # Main candle analysis
+    # -----------------------------------------
 
     for i in range(first_index + 1, len(df)):
 
@@ -298,10 +307,45 @@ def find_setups(day_df):
         bullish = c > o
         bearish = c < o
 
-        # --------------------------------
+        # -----------------------------------------
+        # Identify confirmed swing levels
+        # One completed candle on each side
+        # -----------------------------------------
+
+        if i >= first_index + 2:
+
+            left = df.iloc[i - 2]
+            middle = df.iloc[i - 1]
+            right = df.iloc[i]
+
+            left_high = float(left["high"])
+            middle_high = float(middle["high"])
+            right_high = float(right["high"])
+
+            left_low = float(left["low"])
+            middle_low = float(middle["low"])
+            right_low = float(right["low"])
+
+            # Confirmed swing high = new resistance
+            if (
+                middle_high > left_high
+                and middle_high >= right_high
+                and breakout_index is None
+            ):
+                resistance = middle_high
+
+            # Confirmed swing low = new support
+            if (
+                middle_low < left_low
+                and middle_low <= right_low
+                and breakdown_index is None
+            ):
+                support = middle_low
+
+        # -----------------------------------------
         # Confirm previous setup
-        # Only next candle is valid
-        # --------------------------------
+        # Confirmation only on next candle
+        # -----------------------------------------
 
         if pending is not None:
 
@@ -313,6 +357,7 @@ def find_setups(day_df):
                     sl = pending["stop"]
 
                     if sl < entry:
+
                         signals.append({
                             "signal": "CALL",
                             "setup": pending["type"],
@@ -333,6 +378,7 @@ def find_setups(day_df):
                     sl = pending["stop"]
 
                     if sl > entry:
+
                         signals.append({
                             "signal": "PUT",
                             "setup": pending["type"],
@@ -348,35 +394,50 @@ def find_setups(day_df):
             pending = None
             continue
 
-        # --------------------------------
-        # Breakout detection
-        # --------------------------------
+        # -----------------------------------------
+        # Resistance breakout
+        # Broken resistance becomes support
+        # -----------------------------------------
 
-        if c > resistance:
-            breakout_index = i
-            breakdown_index = None
-            continue
+        if breakout_index is None and breakdown_index is None:
 
-        # --------------------------------
-        # Breakdown detection
-        # --------------------------------
+            if c > resistance:
 
-        if c < support:
-            breakdown_index = i
-            breakout_index = None
-            continue
+                breakout_level = resistance
+                support = breakout_level
 
-        # --------------------------------
-        # Resistance breakout retest
-        # --------------------------------
+                breakout_index = i
+                breakdown_index = None
+
+                continue
+
+            # -----------------------------------------
+            # Support breakdown
+            # Broken support becomes resistance
+            # -----------------------------------------
+
+            if c < support:
+
+                breakdown_level = support
+                resistance = breakdown_level
+
+                breakdown_index = i
+                breakout_index = None
+
+                continue
+
+        # -----------------------------------------
+        # New support retest after breakout
+        # CALL setup
+        # -----------------------------------------
 
         if breakout_index is not None and i > breakout_index:
 
-            if l <= resistance and c > resistance:
+            if l <= breakout_level and c > breakout_level:
 
                 pending = {
                     "direction": "CALL",
-                    "type": "Resistance breakout retest",
+                    "type": "Resistance breakout - New support retest",
                     "high": h,
                     "low": l,
                     "stop": l,
@@ -384,22 +445,29 @@ def find_setups(day_df):
                 }
 
                 breakout_index = None
+                breakout_level = None
+
                 continue
 
-            if c < resistance:
-                breakout_index = None
+            # Failed breakout
+            if c < breakout_level:
 
-        # --------------------------------
-        # Support breakdown retest
-        # --------------------------------
+                resistance = breakout_level
+                breakout_index = None
+                breakout_level = None
+
+        # -----------------------------------------
+        # New resistance retest after breakdown
+        # PUT setup
+        # -----------------------------------------
 
         if breakdown_index is not None and i > breakdown_index:
 
-            if h >= support and c < support:
+            if h >= breakdown_level and c < breakdown_level:
 
                 pending = {
                     "direction": "PUT",
-                    "type": "Support breakdown retest",
+                    "type": "Support breakdown - New resistance retest",
                     "high": h,
                     "low": l,
                     "stop": h,
@@ -407,20 +475,30 @@ def find_setups(day_df):
                 }
 
                 breakdown_index = None
+                breakdown_level = None
+
                 continue
 
-            if c > support:
+            # Failed breakdown
+            if c > breakdown_level:
+
+                support = breakdown_level
                 breakdown_index = None
+                breakdown_level = None
 
-        # --------------------------------
-        # Support bounce = CALL
-        # --------------------------------
+        # -----------------------------------------
+        # Dynamic support bounce = CALL
+        # -----------------------------------------
 
-        if l <= support and support < c <= resistance:
+        if (
+            l <= support
+            and c > support
+            and c <= resistance
+        ):
 
             pending = {
                 "direction": "CALL",
-                "type": "Support bounce",
+                "type": "Dynamic support bounce",
                 "high": h,
                 "low": l,
                 "stop": l,
@@ -429,15 +507,19 @@ def find_setups(day_df):
 
             continue
 
-        # --------------------------------
-        # Resistance rejection = PUT
-        # --------------------------------
+        # -----------------------------------------
+        # Dynamic resistance rejection = PUT
+        # -----------------------------------------
 
-        if h >= resistance and support <= c < resistance:
+        if (
+            h >= resistance
+            and c < resistance
+            and c >= support
+        ):
 
             pending = {
                 "direction": "PUT",
-                "type": "Resistance rejection",
+                "type": "Dynamic resistance rejection",
                 "high": h,
                 "low": l,
                 "stop": h,
@@ -447,6 +529,8 @@ def find_setups(day_df):
             continue
 
     return signals
+
+               
     
 # =========================================================
 # DAILY BACKTEST ENGINE
