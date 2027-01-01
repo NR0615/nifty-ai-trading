@@ -2,24 +2,187 @@
 import streamlit as st
 import pandas as pd
 import requests
+import plotly.graph_objects as go
+from datetime import datetime, date, timedelta, time
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
-st.set_page_config(page_title="NIFTY 50 AI Signals", layout="wide")
+# =========================================================
+# CONFIGURATION
+# =========================================================
 
-IST = "Asia/Kolkata"
+st.set_page_config(
+    page_title="NIFTY AI Trading",
+    page_icon="📈",
+    layout="wide",
+    initial_sidebar_state="collapsed"
+)
+
+IST = ZoneInfo("Asia/Kolkata")
+API = "https://api.upstox.com"
 INSTRUMENT = "NSE_INDEX|Nifty 50"
+INTERVAL = 10
+RR = 2.0
 
+# =========================================================
+# COLOURFUL DARK / LIGHT THEMES
+# =========================================================
 
-def get_candles():
-    token = st.secrets.get("UPSTOX_ACCESS_TOKEN", "")
+if "theme" not in st.session_state:
+    st.session_state.theme = "Dark"
 
+theme_choice = st.sidebar.radio(
+    "🎨 Choose Dashboard Theme",
+    ["Dark", "Light"],
+    index=0 if st.session_state.theme == "Dark" else 1,
+    horizontal=True
+)
+st.session_state.theme = theme_choice
+
+if theme_choice == "Dark":
+    bg = "#0B1220"
+    panel = "#172338"
+    text = "#F1F5F9"
+    muted = "#A7B4C8"
+    border = "#293B56"
+else:
+    bg = "#F1F5F9"
+    panel = "#FFFFFF"
+    text = "#172033"
+    muted = "#64748B"
+    border = "#D8E1ED"
+
+st.markdown(f"""
+<style>
+.stApp {{
+    background: {bg};
+    color: {text};
+}}
+[data-testid="stHeader"] {{
+    background: transparent;
+}}
+[data-testid="stSidebar"] {{
+    background: {panel};
+}}
+h1, h2, h3, p, label {{
+    color: {text};
+}}
+.metric-card {{
+    background: {panel};
+    border: 1px solid {border};
+    border-radius: 15px;
+    padding: 17px;
+    margin: 5px 0;
+}}
+.metric-label {{
+    color: {muted};
+    font-size: 13px;
+}}
+.metric-value {{
+    color: {text};
+    font-size: 25px;
+    font-weight: 800;
+}}
+.call-card {{
+    background: linear-gradient(135deg,#064E3B,#059669);
+    padding: 23px;
+    border-radius: 17px;
+    color: white;
+    text-align: center;
+}}
+.put-card {{
+    background: linear-gradient(135deg,#7F1D1D,#DC2626);
+    padding: 23px;
+    border-radius: 17px;
+    color: white;
+    text-align: center;
+}}
+.wait-card {{
+    background: linear-gradient(135deg,#78350F,#D97706);
+    padding: 23px;
+    border-radius: 17px;
+    color: white;
+    text-align: center;
+}}
+.small-note {{
+    color: {muted};
+    font-size: 12px;
+}}
+div.stButton > button {{
+    border-radius: 10px;
+    font-weight: 700;
+}}
+</style>
+""", unsafe_allow_html=True)
+
+# =========================================================
+# HEADER
+# =========================================================
+
+st.title("📈 NIFTY AI TRADING")
+st.caption("NIFTY 50 | 10-Minute Support, Resistance & Retest System")
+
+now = datetime.now(IST)
+
+st.markdown(
+    f"**Date:** {now.strftime('%d %B %Y')}  |  "
+    f"**Time:** {now.strftime('%I:%M:%S %p')} IST"
+)
+
+# =========================================================
+# UPSTOX AUTHENTICATION
+# =========================================================
+
+def get_token():
+    try:
+        return st.secrets["UPSTOX_ACCESS_TOKEN"]
+    except Exception:
+        return ""
+
+def get_headers():
+    token = get_token()
     if not token:
-        raise ValueError("Add UPSTOX_ACCESS_TOKEN in Streamlit Secrets.")
+        raise ValueError(
+            "Upstox access token is missing. Add it in Streamlit Secrets."
+        )
+    return {
+        "Accept": "application/json",
+        "Authorization": f"Bearer {token}"
+    }
 
-    instrument = quote(INSTRUMENT, safe="")
+# =========================================================
+# CANDLE DATA FUNCTIONS
+# =========================================================
+
+def normalize_candles(raw):
+    if not raw:
+        return pd.DataFrame()
+
+    df = pd.DataFrame(
+        raw,
+        columns=[
+            "timestamp", "open", "high", "low",
+            "close", "volume", "oi"
+        ]
+    )
+
+    df["timestamp"] = pd.to_datetime(df["timestamp"], utc=True)
+    df["timestamp"] = df["timestamp"].dt.tz_convert(IST)
+
+    for col in ["open", "high", "low", "close", "volume"]:
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+
+    df = df.dropna(subset=["timestamp", "open", "high", "low", "close"])
+    df = df.sort_values("timestamp").drop_duplicates("timestamp")
+    df = df.reset_index(drop=True)
+
+    return df
+
+@st.cache_data(ttl=20, show_spinner=False)
+def get_live_candles(token, refresh_key):
     url = (
-        "https://api.upstox.com/v3/historical-candle/intraday/"
-        f"{instrument}/minutes/10"
+        f"{API}/v3/historical-candle/intraday/"
+        f"{quote(INSTRUMENT, safe='')}/minutes/10"
     )
 
     response = requests.get(
@@ -32,301 +195,751 @@ def get_candles():
     )
     response.raise_for_status()
 
-    candles = response.json()["data"]["candles"]
+    raw = response.json().get("data", {}).get("candles", [])
+    return normalize_candles(raw)
 
-    df = pd.DataFrame(
-        candles,
-        columns=[
-            "timestamp", "open", "high",
-            "low", "close", "volume", "oi"
-        ]
+def get_historical_chunk(token, start_date, end_date):
+    url = (
+        f"{API}/v3/historical-candle/"
+        f"{quote(INSTRUMENT, safe='')}/minutes/10/"
+        f"{end_date.isoformat()}/{start_date.isoformat()}"
     )
 
-    df["timestamp"] = pd.to_datetime(
-        df["timestamp"], utc=True
+    response = requests.get(
+        url,
+        headers={
+            "Accept": "application/json",
+            "Authorization": f"Bearer {token}"
+        },
+        timeout=30
+    )
+    response.raise_for_status()
+
+    raw = response.json().get("data", {}).get("candles", [])
+    return normalize_candles(raw)
+
+def get_historical_data(token, start_date, end_date):
+    frames = []
+    current = start_date
+
+    while current <= end_date:
+        chunk_end = min(current + timedelta(days=27), end_date)
+
+        chunk = get_historical_chunk(token, current, chunk_end)
+
+        if not chunk.empty:
+            frames.append(chunk)
+
+        current = chunk_end + timedelta(days=1)
+
+    if not frames:
+        return pd.DataFrame()
+
+    return (
+        pd.concat(frames)
+        .drop_duplicates("timestamp")
+        .sort_values("timestamp")
+        .reset_index(drop=True)
     )
 
-    for col in ["open", "high", "low", "close"]:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+# =========================================================
+# COMPLETED CANDLES ONLY
+# =========================================================
 
-    df = df.dropna(
-        subset=["timestamp", "open", "high", "low", "close"]
-    )
-
-    df = df.sort_values("timestamp").drop_duplicates(
-        "timestamp"
-    )
-
-    # Only completed 10-minute candles.
-    now = pd.Timestamp.now(tz="UTC")
-
-    df = df[
-        df["timestamp"] + pd.Timedelta(minutes=10) <= now
-    ].copy()
-
-    df["time"] = df["timestamp"].dt.tz_convert(IST)
-
-    return df.reset_index(drop=True)
-
-
-def analyze(df):
-
+def completed_candles(df):
     if df.empty:
-        return {"signal": "WAIT", "reason": "Waiting for candles."}
+        return df
 
-    today = df["time"].iloc[-1].date()
+    current_time = pd.Timestamp.now(tz=IST)
+    candle_end = df["timestamp"] + pd.Timedelta(minutes=10)
 
-    df = df[
-        df["time"].dt.date == today
-    ].reset_index(drop=True)
+    return df.loc[candle_end <= current_time].copy().reset_index(drop=True)
 
-    first = df[
-        (df["time"].dt.hour == 9) &
-        (df["time"].dt.minute == 15)
+# =========================================================
+# STRATEGY ENGINE
+# =========================================================
+
+def find_setup(day_df):
+    """
+    Returns the first valid confirmed setup of the day.
+
+    CALL:
+      1. Support bounce OR resistance breakout retest.
+      2. Later bullish confirmation candle.
+      3. Confirmation close above setup candle high.
+
+    PUT:
+      1. Resistance rejection OR support breakdown retest.
+      2. Later bearish confirmation candle.
+      3. Confirmation close below setup candle low.
+    """
+
+    if day_df.empty:
+        return None
+
+    df = day_df.sort_values("timestamp").reset_index(drop=True)
+
+    # Opening candle must begin at 09:15.
+    opening = df[
+        (df["timestamp"].dt.hour == 9) &
+        (df["timestamp"].dt.minute == 15)
     ]
 
-    if first.empty:
-        return {
-            "signal": "WAIT",
-            "reason": "Waiting for first 10-minute candle."
-        }
+    if opening.empty:
+        return None
 
-    first_index = first.index[0]
+    first_index = opening.index[0]
+    first = df.iloc[first_index]
 
-    support = float(df.iloc[first_index]["low"])
-    resistance = float(df.iloc[first_index]["high"])
+    support = float(first["low"])
+    resistance = float(first["high"])
 
-    state = "RANGE"
-    retest_candle = None
+    # Breakout / breakdown state
+    breakout_seen = False
+    breakdown_seen = False
+
+    # Setup candle waiting for confirmation
+    pending = None
 
     for i in range(first_index + 1, len(df)):
+        candle = df.iloc[i]
 
-        c = df.iloc[i]
-        prev = df.iloc[i - 1]
+        o = float(candle["open"])
+        h = float(candle["high"])
+        l = float(candle["low"])
+        c = float(candle["close"])
 
-        o = float(c["open"])
-        h = float(c["high"])
-        l = float(c["low"])
-        close = float(c["close"])
+        bullish = c > o
+        bearish = c < o
 
-        prev_high = float(prev["high"])
-        prev_low = float(prev["low"])
+        # ---------------------------------------------
+        # Confirmation of a previous setup candle
+        # ---------------------------------------------
 
-        # ----------------------------------
-        # RANGE: SUPPORT BOUNCE / RESISTANCE REJECTION
-        # ----------------------------------
+        if pending is not None:
+            if pending["direction"] == "CALL":
+                if bullish and c > pending["high"]:
+                    entry = c
+                    sl = pending["stop"]
 
-        if state == "RANGE":
+                    if sl < entry:
+                        return {
+                            "signal": "CALL",
+                            "setup": pending["type"],
+                            "entry": entry,
+                            "stop": sl,
+                            "target": entry + RR * (entry - sl),
+                            "setup_time": pending["time"],
+                            "confirmation_time": candle["timestamp"],
+                            "support": support,
+                            "resistance": resistance
+                        }
 
-            # CALL: touch support and close back inside range.
-            if l <= support and close > support and close < resistance:
+            elif pending["direction"] == "PUT":
+                if bearish and c < pending["low"]:
+                    entry = c
+                    sl = pending["stop"]
 
-                if i + 1 < len(df):
-                    confirm = df.iloc[i + 1]
+                    if sl > entry:
+                        return {
+                            "signal": "PUT",
+                            "setup": pending["type"],
+                            "entry": entry,
+                            "stop": sl,
+                            "target": entry - RR * (sl - entry),
+                            "setup_time": pending["time"],
+                            "confirmation_time": candle["timestamp"],
+                            "support": support,
+                            "resistance": resistance
+                        }
 
-                    if (
-                        float(confirm["close"]) >
-                        float(confirm["open"]) and
-                        float(confirm["close"]) > h
-                    ):
+            # Confirmation is only valid on the next candle.
+            pending = None
 
-                        if i + 1 == len(df) - 1:
-                            return {
-                                "signal": "CALL",
-                                "reason": "Support bounce confirmed.",
-                                "support": support,
-                                "resistance": resistance,
-                                "entry": float(confirm["close"])
-                            }
+        # ---------------------------------------------
+        # Breakout and breakdown detection
+        # ---------------------------------------------
 
-                continue
+        if c > resistance:
+            breakout_seen = True
 
-            # PUT: touch resistance and close back inside range.
-            if h >= resistance and close < resistance and close > support:
+        if c < support:
+            breakdown_seen = True
 
-                if i + 1 < len(df):
-                    confirm = df.iloc[i + 1]
+        # ---------------------------------------------
+        # Resistance breakout + retest = CALL
+        # ---------------------------------------------
 
-                    if (
-                        float(confirm["close"]) <
-                        float(confirm["open"]) and
-                        float(confirm["close"]) < l
-                    ):
+        if (
+            breakout_seen
+            and l <= resistance
+            and c > resistance
+            and i > first_index
+        ):
+            pending = {
+                "direction": "CALL",
+                "type": "Resistance breakout retest",
+                "high": h,
+                "low": l,
+                "stop": l,
+                "time": candle["timestamp"]
+            }
+            breakout_seen = False
+            breakdown_seen = False
+            continue
 
-                        if i + 1 == len(df) - 1:
-                            return {
-                                "signal": "PUT",
-                                "reason": "Resistance rejection confirmed.",
-                                "support": support,
-                                "resistance": resistance,
-                                "entry": float(confirm["close"])
-                            }
+        # ---------------------------------------------
+        # Support breakdown + retest = PUT
+        # ---------------------------------------------
 
-                continue
+        if (
+            breakdown_seen
+            and h >= support
+            and c < support
+            and i > first_index
+        ):
+            pending = {
+                "direction": "PUT",
+                "type": "Support breakdown retest",
+                "high": h,
+                "low": l,
+                "stop": h,
+                "time": candle["timestamp"]
+            }
+            breakout_seen = False
+            breakdown_seen = False
+            continue
 
-            # Resistance breakout.
-            if close > resistance:
-                state = "CALL_BREAKOUT"
-                continue
+        # ---------------------------------------------
+        # Support bounce = CALL
+        # ---------------------------------------------
 
-            # Support breakdown.
-            if close < support:
-                state = "PUT_BREAKOUT"
-                continue
+        if (
+            l <= support
+            and c > support
+            and c <= resistance
+        ):
+            pending = {
+                "direction": "CALL",
+                "type": "Support bounce",
+                "high": h,
+                "low": l,
+                "stop": l,
+                "time": candle["timestamp"]
+            }
+            continue
 
-        # ----------------------------------
-        # BULLISH BREAKOUT
-        # ----------------------------------
+        # ---------------------------------------------
+        # Resistance rejection = PUT
+        # ---------------------------------------------
 
-        elif state == "CALL_BREAKOUT":
+        if (
+            h >= resistance
+            and c < resistance
+            and c >= support
+        ):
+            pending = {
+                "direction": "PUT",
+                "type": "Resistance rejection",
+                "high": h,
+                "low": l,
+                "stop": h,
+                "time": candle["timestamp"]
+            }
+            continue
 
-            if close <= resistance:
-                state = "RANGE"
-                continue
+    return None
 
-            if l <= resistance and close > resistance:
-                state = "CALL_RETEST"
-                retest_candle = c
+# =========================================================
+# DAILY BACKTEST ENGINE
+# =========================================================
 
-        # ----------------------------------
-        # BEARISH BREAKDOWN
-        # ----------------------------------
+def simulate_trade(day_df, setup):
+    entry_time = pd.Timestamp(setup["confirmation_time"])
+    entry = float(setup["entry"])
+    stop = float(setup["stop"])
+    target = float(setup["target"])
+    direction = setup["signal"]
 
-        elif state == "PUT_BREAKOUT":
+    after_entry = day_df[
+        day_df["timestamp"] > entry_time
+    ].copy()
 
-            if close >= support:
-                state = "RANGE"
-                continue
+    result = "EOD"
+    exit_price = None
+    exit_time = None
 
-            if h >= support and close < support:
-                state = "PUT_RETEST"
-                retest_candle = c
+    for _, candle in after_entry.iterrows():
+        high = float(candle["high"])
+        low = float(candle["low"])
 
-        # ----------------------------------
-        # CALL RETEST CONFIRMATION
-        # ----------------------------------
+        if direction == "CALL":
+            stop_hit = low <= stop
+            target_hit = high >= target
+        else:
+            stop_hit = high >= stop
+            target_hit = low <= target
 
-        elif state == "CALL_RETEST":
+        # Conservative assumption if both hit in same candle.
+        if stop_hit:
+            result = "LOSS"
+            exit_price = stop
+            exit_time = candle["timestamp"]
+            break
 
-            if close <= resistance:
-                state = "RANGE"
-                continue
+        if target_hit:
+            result = "WIN"
+            exit_price = target
+            exit_time = candle["timestamp"]
+            break
 
-            if (
-                close > o and
-                close > float(retest_candle["high"])
-            ):
+    if exit_price is None:
+        last = day_df.iloc[-1]
+        exit_price = float(last["close"])
+        exit_time = last["timestamp"]
 
-                if i == len(df) - 1:
-                    return {
-                        "signal": "CALL",
-                        "reason": "Resistance breakout and bullish retest confirmed.",
-                        "support": resistance,
-                        "resistance": resistance,
-                        "entry": close
-                    }
+        if direction == "CALL":
+            pnl = exit_price - entry
+        else:
+            pnl = entry - exit_price
 
-                state = "RANGE"
+        result = "WIN" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
 
-        # ----------------------------------
-        # PUT RETEST CONFIRMATION
-        # ----------------------------------
-
-        elif state == "PUT_RETEST":
-
-            if close >= support:
-                state = "RANGE"
-                continue
-
-            if (
-                close < o and
-                close < float(retest_candle["low"])
-            ):
-
-                if i == len(df) - 1:
-                    return {
-                        "signal": "PUT",
-                        "reason": "Support breakdown and bearish retest confirmed.",
-                        "support": support,
-                        "resistance": support,
-                        "entry": close
-                    }
-
-                state = "RANGE"
-
-    reasons = {
-        "RANGE": "Waiting for support bounce, resistance rejection or breakout.",
-        "CALL_BREAKOUT": "Bullish breakout. Waiting for retest.",
-        "PUT_BREAKOUT": "Bearish breakdown. Waiting for retest.",
-        "CALL_RETEST": "Waiting for bullish confirmation.",
-        "PUT_RETEST": "Waiting for bearish confirmation."
-    }
+    if result == "WIN":
+        pnl = abs(target - entry)
+    elif result == "LOSS":
+        pnl = -abs(entry - stop)
 
     return {
-        "signal": "WAIT",
-        "reason": reasons.get(state, "Waiting for setup."),
-        "support": support,
-        "resistance": resistance
+        "Date": entry_time.strftime("%Y-%m-%d"),
+        "Signal": direction,
+        "Setup": setup["setup"],
+        "Entry Time": entry_time.strftime("%H:%M"),
+        "Exit Time": exit_time.strftime("%H:%M"),
+        "Entry": round(entry, 2),
+        "Stop Loss": round(stop, 2),
+        "Target": round(target, 2),
+        "Exit Price": round(exit_price, 2),
+        "Result": result,
+        "P&L Points": round(pnl, 2)
     }
 
+def run_backtest(df):
+    if df.empty:
+        return pd.DataFrame()
 
-# =====================================
-# DASHBOARD
-# =====================================
+    df = df.copy()
+    df["date"] = df["timestamp"].dt.date
 
-st.title("NIFTY 50 AI Trading Signals")
+    trades = []
 
-st.caption("10-minute Support, Resistance & Retest Strategy")
+    for _, day_df in df.groupby("date", sort=True):
+        day_df = day_df.sort_values("timestamp").reset_index(drop=True)
 
-if st.button("Refresh Market Data", type="primary"):
+        setup = find_setup(day_df)
 
-    st.cache_data.clear()
+        if setup is not None:
+            trade = simulate_trade(day_df, setup)
+            trades.append(trade)
 
-try:
-    df = get_candles()
-    result = analyze(df)
+    return pd.DataFrame(trades)
 
-    col1, col2 = st.columns(2)
+# =========================================================
+# CHART
+# =========================================================
 
-    col1.metric(
-        "Support",
-        f'{result.get("support", 0):.2f}'
-        if "support" in result else "Waiting"
+def create_chart(df, support=None, resistance=None, setup=None):
+    fig = go.Figure()
+
+    fig.add_trace(go.Candlestick(
+        x=df["timestamp"],
+        open=df["open"],
+        high=df["high"],
+        low=df["low"],
+        close=df["close"],
+        name="NIFTY 50",
+        increasing_line_color="#10B981",
+        decreasing_line_color="#EF4444"
+    ))
+
+    if support is not None:
+        fig.add_hline(
+            y=support,
+            line_color="#3B82F6",
+            line_dash="dash",
+            annotation_text="SUPPORT",
+            annotation_position="bottom left"
+        )
+
+    if resistance is not None:
+        fig.add_hline(
+            y=resistance,
+            line_color="#F59E0B",
+            line_dash="dash",
+            annotation_text="RESISTANCE",
+            annotation_position="top left"
+        )
+
+    if setup:
+        fig.add_hline(
+            y=setup["entry"],
+            line_color="#10B981",
+            line_dash="dot",
+            annotation_text="ENTRY"
+        )
+        fig.add_hline(
+            y=setup["stop"],
+            line_color="#EF4444",
+            line_dash="dot",
+            annotation_text="STOP LOSS"
+        )
+        fig.add_hline(
+            y=setup["target"],
+            line_color="#A855F7",
+            line_dash="dot",
+            annotation_text="TARGET"
+        )
+
+    fig.update_layout(
+        template="plotly_dark" if theme_choice == "Dark" else "plotly_white",
+        height=470,
+        margin=dict(l=5, r=5, t=25, b=5),
+        xaxis_rangeslider_visible=False,
+        legend=dict(orientation="h"),
+        paper_bgcolor=bg,
+        plot_bgcolor=panel,
+        font=dict(color=text)
     )
 
-    col2.metric(
-        "Resistance",
-        f'{result.get("resistance", 0):.2f}'
-        if "resistance" in result else "Waiting"
-    )
+    return fig
 
-    st.divider()
+# =========================================================
+# TABS
+# =========================================================
 
-    signal = result["signal"]
+tab_live, tab_backtest, tab_rules = st.tabs([
+    "📊 LIVE SIGNAL",
+    "📈 BACKTEST",
+    "📘 STRATEGY RULES"
+])
 
-    if signal == "CALL":
-        st.success("🟢 CALL SIGNAL")
-    elif signal == "PUT":
-        st.error("🔴 PUT SIGNAL")
+# =========================================================
+# LIVE SIGNAL TAB
+# =========================================================
+
+with tab_live:
+
+    col1, col2 = st.columns([3, 1])
+
+    with col1:
+        st.subheader("NIFTY 50 Live Analysis")
+
+    with col2:
+        if st.button("🔄 Refresh Data", use_container_width=True):
+            st.cache_data.clear()
+            st.rerun()
+
+    token = get_token()
+
+    if not token:
+        st.error(
+            "Upstox token missing. Add UPSTOX_ACCESS_TOKEN "
+            "in Streamlit Community Cloud → Settings → Secrets."
+        )
     else:
-        st.warning("🟡 WAIT")
+        try:
+            with st.spinner("Loading NIFTY 50 candles..."):
+                live_df = get_live_candles(token, int(now.timestamp()))
 
-    st.write(result["reason"])
+            live_df = completed_candles(live_df)
 
-    if "entry" in result:
-        st.metric("Signal Reference Price", f'{result["entry"]:.2f}')
+            today_df = live_df[
+                live_df["timestamp"].dt.date == now.date()
+            ].copy().reset_index(drop=True)
 
-    st.divider()
+            if today_df.empty:
+                st.warning("No completed NIFTY candles available today.")
+            else:
+                setup = find_setup(today_df)
 
-    st.subheader("Recent 10-Minute Candles")
+                opening = today_df[
+                    (today_df["timestamp"].dt.hour == 9) &
+                    (today_df["timestamp"].dt.minute == 15)
+                ]
 
-    st.dataframe(
-        df.tail(15)[
-            ["time", "open", "high", "low", "close"]
-        ],
-        use_container_width=True,
-        hide_index=True
+                if not opening.empty:
+                    support = float(opening.iloc[0]["low"])
+                    resistance = float(opening.iloc[0]["high"])
+                else:
+                    support = None
+                    resistance = None
+
+                if setup:
+                    signal = setup["signal"]
+
+                    if signal == "CALL":
+                        st.markdown(
+                            '<div class="call-card">'
+                            '<h1>🟢 CALL SIGNAL</h1>'
+                            '<h3>BULLISH CONFIRMATION</h3>'
+                            '</div>',
+                            unsafe_allow_html=True
+                        )
+                    else:
+                        st.markdown(
+                            '<div class="put-card">'
+                            '<h1>🔴 PUT SIGNAL</h1>'
+                            '<h3>BEARISH CONFIRMATION</h3>'
+                            '</div>',
+                            unsafe_allow_html=True
+                        )
+
+                    st.markdown(f"**Setup:** {setup['setup']}")
+
+                    a, b, c = st.columns(3)
+
+                    a.metric("ENTRY", f"{setup['entry']:.2f}")
+                    b.metric("STOP LOSS", f"{setup['stop']:.2f}")
+                    c.metric("TARGET", f"{setup['target']:.2f}")
+
+                    st.success("Confirmation candle completed.")
+                else:
+                    st.markdown(
+                        '<div class="wait-card">'
+                        '<h1>🟡 WAIT</h1>'
+                        '<h3>WAITING FOR VALID CONFIRMATION</h3>'
+                        '</div>',
+                        unsafe_allow_html=True
+                    )
+
+                    st.info(
+                        "No confirmed CALL or PUT setup yet. "
+                        "Wait for the next completed 10-minute candle."
+                    )
+
+                st.markdown("### 📍 Support & Resistance")
+
+                a, b = st.columns(2)
+
+                if support is not None:
+                    a.metric("Opening Candle Support", f"{support:.2f}")
+                    b.metric("Opening Candle Resistance", f"{resistance:.2f}")
+
+                st.markdown("### 🕯️ NIFTY 50 Candlestick Chart")
+
+                st.plotly_chart(
+                    create_chart(today_df, support, resistance, setup),
+                    use_container_width=True
+                )
+
+                st.caption(
+                    "Only completed 10-minute candles are used. "
+                    "Refresh manually to update the analysis."
+                )
+
+        except Exception as e:
+            st.error(f"Live data error: {e}")
+
+# =========================================================
+# BACKTEST TAB
+# =========================================================
+
+with tab_backtest:
+
+    st.subheader("📈 Historical Strategy Backtesting")
+
+    st.info(
+        "Backtest uses NIFTY 50 spot points, not option premiums. "
+        "It excludes brokerage, taxes, slippage and option pricing."
     )
 
-except Exception as e:
-    st.error(f"Error: {e}")
+    c1, c2 = st.columns(2)
+
+    with c1:
+        start_date = st.date_input(
+            "Start Date",
+            value=date.today() - timedelta(days=30),
+            max_value=date.today()
+        )
+
+    with c2:
+        end_date = st.date_input(
+            "End Date",
+            value=date.today(),
+            max_value=date.today()
+        )
+
+    if start_date > end_date:
+        st.error("Start date cannot be after end date.")
+
+    elif st.button("🚀 RUN BACKTEST", type="primary", use_container_width=True):
+
+        if not token:
+            st.error("Please add your Upstox access token first.")
+        else:
+            try:
+                with st.spinner("Downloading historical NIFTY candles..."):
+                    history = get_historical_data(
+                        token, start_date, end_date
+                    )
+
+                if history.empty:
+                    st.warning("No historical candles found.")
+                else:
+                    with st.spinner("Running strategy backtest..."):
+                        results = run_backtest(history)
+
+                    st.session_state.backtest_results = results
+
+                    if results.empty:
+                        st.warning("No valid confirmed trades found.")
+                    else:
+                        st.success("Backtest completed successfully!")
+
+            except Exception as e:
+                st.error(f"Backtest error: {e}")
+
+    results = st.session_state.get(
+        "backtest_results", pd.DataFrame()
+    )
+
+    if not results.empty:
+
+        total = len(results)
+        wins = int((results["Result"] == "WIN").sum())
+        losses = int((results["Result"] == "LOSS").sum())
+        breakeven = int((results["Result"] == "BREAKEVEN").sum())
+
+        calls = int((results["Signal"] == "CALL").sum())
+        puts = int((results["Signal"] == "PUT").sum())
+
+        win_rate = wins / total * 100
+        net_points = results["P&L Points"].sum()
+
+        st.markdown("### 📊 Performance Dashboard")
+
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Total Trades", total)
+        m2.metric("Win Rate", f"{win_rate:.2f}%")
+        m3.metric("Net Points", f"{net_points:.2f}")
+
+        m4, m5, m6 = st.columns(3)
+        m4.metric("Winning Trades", wins)
+        m5.metric("Losing Trades", losses)
+        m6.metric("Breakeven", breakeven)
+
+        m7, m8 = st.columns(2)
+        m7.metric("CALL Trades", calls)
+        m8.metric("PUT Trades", puts)
+
+        st.markdown("### 🥧 Trade Results")
+
+        chart = go.Figure(data=[go.Pie(
+            labels=["Wins", "Losses", "Breakeven"],
+            values=[wins, losses, breakeven],
+            hole=0.55,
+            marker=dict(colors=["#10B981", "#EF4444", "#F59E0B"])
+        )])
+
+        chart.update_layout(
+            template="plotly_dark" if theme_choice == "Dark" else "plotly_white",
+            height=330,
+            paper_bgcolor=bg,
+            font=dict(color=text)
+        )
+
+        st.plotly_chart(chart, use_container_width=True)
+
+        st.markdown("### 📋 Complete Trade History")
+
+        st.dataframe(
+            results,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        csv = results.to_csv(index=False).encode("utf-8")
+
+        st.download_button(
+            "⬇️ Download Trade History CSV",
+            data=csv,
+            file_name="nifty_backtest_results.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
+
+        st.caption(
+            "If stop-loss and target are both touched in the same "
+            "10-minute candle, the backtest assumes stop-loss first. "
+            "Trades still open at the end of the day are closed at "
+            "the final available candle close."
+        )
+
+# =========================================================
+# STRATEGY RULES TAB
+# =========================================================
+
+with tab_rules:
+
+    st.subheader("📘 Your Trading Strategy")
+
+    st.markdown("""
+    ### 1. First Candle Support and Resistance
+
+    - First 10-minute candle: 09:15–09:25.
+    - Full wick high = Resistance.
+    - Full wick low = Support.
+
+    ### 2. Support Bounce → CALL 🟢
+
+    - Price returns to support.
+    - Wick can touch or cross support.
+    - Candle closes above support and inside the opening range.
+    - Next completed bullish candle must close above the setup candle high.
+
+    ### 3. Resistance Rejection → PUT 🔴
+
+    - Price returns to resistance.
+    - Wick can touch or cross resistance.
+    - Candle closes below resistance and inside the opening range.
+    - Next completed bearish candle must close below the setup candle low.
+
+    ### 4. Resistance Breakout + Retest → CALL 🟢
+
+    - Candle closes above resistance.
+    - Later candle retests resistance.
+    - Retest candle closes above resistance.
+    - Next bullish confirmation candle closes above retest candle high.
+
+    ### 5. Support Breakdown + Retest → PUT 🔴
+
+    - Candle closes below support.
+    - Later candle retests support.
+    - Retest candle closes below support.
+    - Next bearish confirmation candle closes below retest candle low.
+
+    ### 6. Risk Management
+
+    - Risk / Reward = 1:2.
+    - CALL stop-loss = setup candle low.
+    - PUT stop-loss = setup candle high.
+    - Entry = confirmation candle close.
+    - Target = 2 times the risk distance.
+    """)
+
+    st.warning(
+        "This application provides rule-based signals, not guaranteed "
+        "predictions. Test thoroughly in paper trading before considering "
+        "any live use."
+    )
+
+# =========================================================
+# FOOTER
+# =========================================================
+
+st.divider()
+
+st.caption(
+    "NIFTY AI TRADING | Rule-based strategy | "
+    "10-minute candles | CALL / PUT / WAIT"
+)
