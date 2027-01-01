@@ -994,7 +994,55 @@ with tab_backtest:
     if start_date > end_date:
         st.error("Start date cannot be after end date.")
 
-    elif st.button("🚀 RUN BACKTEST", type="primary", use_container_width=True):
+    else:
+        st.markdown("### ⬇️ Export Historical Candle Data")
+        st.caption(
+            "Download the raw NIFTY 50 10-minute OHLCV candles for the "
+            "selected date range. The export is separate from the trade results."
+        )
+
+        if st.button(
+            "📥 PREPARE HISTORICAL CANDLE CSV",
+            use_container_width=True,
+            key="prepare_historical_csv"
+        ):
+            if not token:
+                st.error("Please add your Upstox access token first.")
+            else:
+                try:
+                    with st.spinner("Downloading historical NIFTY candles in date chunks..."):
+                        export_history = get_historical_data(
+                            token, start_date, end_date
+                        )
+
+                    if export_history.empty:
+                        st.warning("No historical candles found for this date range.")
+                        st.session_state.pop("historical_export_data", None)
+                    else:
+                        st.session_state.historical_export_data = export_history
+                        st.success(
+                            f"Prepared {len(export_history):,} candles "
+                            f"from {export_history['timestamp'].min()} "
+                            f"to {export_history['timestamp'].max()}."
+                        )
+                except Exception as e:
+                    st.error(f"Historical data export error: {e}")
+
+        export_history = st.session_state.get(
+            "historical_export_data", pd.DataFrame()
+        )
+        if not export_history.empty:
+            export_csv = export_history.to_csv(index=False).encode("utf-8")
+            st.download_button(
+                "⬇️ DOWNLOAD NIFTY 50 HISTORICAL CANDLES CSV",
+                data=export_csv,
+                file_name=f"nifty_50_10min_{start_date}_{end_date}.csv",
+                mime="text/csv",
+                use_container_width=True,
+                key="download_historical_candles"
+            )
+
+    if start_date <= end_date and st.button("🚀 RUN BACKTEST", type="primary", use_container_width=True):
 
         if not token:
             st.error("Please add your Upstox access token first.")
