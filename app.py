@@ -246,6 +246,16 @@ def get_historical_data(token, start_date, end_date):
 # COMPLETED CANDLES ONLY
 # =========================================================
 
+def style_signed_numbers(value):
+    """Colour positive numeric values green and negative values red."""
+    if pd.isna(value) or not isinstance(value, (int, float)):
+        return ""
+    if value > 0:
+        return "color: #10B981; font-weight: 700;"
+    if value < 0:
+        return "color: #EF4444; font-weight: 700;"
+    return ""
+
 def completed_candles(df):
     if df.empty:
         return df
@@ -1090,8 +1100,12 @@ with tab_live:
                         for s in signals
                     ])
 
+                    numeric_signal_cols = signal_table.select_dtypes(include="number").columns.tolist()
+                    styled_signal_table = signal_table.style.map(
+                        style_signed_numbers, subset=numeric_signal_cols
+                    )
                     st.dataframe(
-                        signal_table,
+                        styled_signal_table,
                         use_container_width=True,
                         hide_index=True
                     )
@@ -1287,8 +1301,12 @@ with tab_backtest:
 
         st.markdown("### 📋 Complete Trade History")
 
+        numeric_result_cols = results.select_dtypes(include="number").columns.tolist()
+        styled_results = results.style.map(
+            style_signed_numbers, subset=numeric_result_cols
+        )
         st.dataframe(
-            results,
+            styled_results,
             use_container_width=True,
             hide_index=True
         )
