@@ -562,6 +562,12 @@ def find_opening_rejection_setups(day_df):
     put_state = 0
     call_pullback = None
     put_pullback = None
+
+    # Additional PUT pattern: price starts at opening support, travels
+    # to opening resistance, then a strong bearish candle rejects it.
+    support_to_resistance_put_started = False
+    support_to_resistance_start_time = None
+
     signals = []
 
     for i in range(first_index + 1, len(df)):
@@ -632,6 +638,40 @@ def find_opening_rejection_setups(day_df):
                     })
                 call_state = 0
                 call_pullback = None
+
+        # Additional PUT sequence:
+        # 1) Price starts near opening support after the first candle.
+        # 2) Price moves up and reaches opening resistance.
+        # 3) A strong bearish candle rejects resistance and closes below it.
+        if not support_to_resistance_put_started:
+            if (
+                (abs(o - opening_low) <= tolerance or l <= opening_low + tolerance)
+                and c > opening_low
+            ):
+                support_to_resistance_put_started = True
+                support_to_resistance_start_time = ts
+
+        elif (
+            h >= opening_high - tolerance
+            and c < opening_high
+            and strong_bearish
+        ):
+            entry = c
+            sl = h
+            if sl > entry:
+                signals.append({
+                    "signal": "PUT",
+                    "setup": "Opening support-to-resistance move - strong bearish rejection",
+                    "entry": entry,
+                    "stop": sl,
+                    "target": entry - RR * (sl - entry),
+                    "setup_time": support_to_resistance_start_time,
+                    "confirmation_time": ts,
+                    "support": opening_low,
+                    "resistance": opening_high
+                })
+            support_to_resistance_put_started = False
+            support_to_resistance_start_time = None
 
         # PUT sequence (mirror image):
         # 1) Test/start near opening resistance and move downward without
@@ -1307,6 +1347,8 @@ with tab_rules:
     - Opening 09:15 candle high = resistance; low = support.
     - CALL: price tests support, moves upward without reaching opening resistance, returns to support, then a strong bullish candle confirms by closing above the pullback candle high.
     - PUT: price tests resistance, moves downward without reaching opening support, returns to resistance, then a strong bearish candle confirms by closing below the pullback candle low.
+    - Additional PUT: after the first candle, price starts near opening support, moves up to opening resistance, and a strong bearish candle rejects resistance while closing below it.
+    - For this additional PUT, stop-loss is the rejection candle high; target uses 1:4 risk/reward.
     - Strong candle = body at least 60% of its range and close in the outer 25% of its range.
     - Opening-level setup confirmation must occur no later than the 10:05 candle timestamp.
     - Stop-loss = pullback/retest candle extreme; target = 1:4 risk/reward.
