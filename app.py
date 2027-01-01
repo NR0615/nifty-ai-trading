@@ -542,6 +542,117 @@ def find_setups(day_df):
 
                
     
+def find_opening_level_breakout_retest_setups(day_df):
+    """
+    Independent full-day breakout/breakdown and retest engine for the
+    immutable first 10-minute candle high and low.
+    """
+    if day_df.empty:
+        return []
+
+    df = day_df.sort_values("timestamp").reset_index(drop=True)
+    opening = df[
+        (df["timestamp"].dt.hour == 9) &
+        (df["timestamp"].dt.minute == 15)
+    ]
+    if opening.empty:
+        return []
+
+    first_index = opening.index[0]
+    first = df.iloc[first_index]
+    opening_resistance = float(first["high"])
+    opening_support = float(first["low"])
+
+    breakout_index = None
+    breakdown_index = None
+    pending = None
+    signals = []
+
+    for i in range(first_index + 1, len(df)):
+        candle = df.iloc[i]
+        o, h, l, c = map(float, (
+            candle["open"], candle["high"], candle["low"], candle["close"]
+        ))
+        bullish = c > o
+        bearish = c < o
+
+        # Confirm a retest on the candle immediately after the retest candle.
+        if pending is not None:
+            if pending["direction"] == "CALL" and bullish and c > pending["high"]:
+                entry = c
+                stop = pending["low"]
+                if stop < entry:
+                    signals.append({
+                        "signal": "CALL",
+                        "setup": "Opening resistance breakout - retest of fixed opening resistance",
+                        "entry": entry,
+                        "stop": stop,
+                        "target": entry + RR * (entry - stop),
+                        "setup_time": pending["time"],
+                        "confirmation_time": candle["timestamp"],
+                        "support": opening_support,
+                        "resistance": opening_resistance
+                    })
+            elif pending["direction"] == "PUT" and bearish and c < pending["low"]:
+                entry = c
+                stop = pending["high"]
+                if stop > entry:
+                    signals.append({
+                        "signal": "PUT",
+                        "setup": "Opening support breakdown - retest of fixed opening support",
+                        "entry": entry,
+                        "stop": stop,
+                        "target": entry - RR * (stop - entry),
+                        "setup_time": pending["time"],
+                        "confirmation_time": candle["timestamp"],
+                        "support": opening_support,
+                        "resistance": opening_resistance
+                    })
+            pending = None
+            continue
+
+        # Wait for a close beyond the permanent opening level.
+        if breakout_index is None and breakdown_index is None:
+            if c > opening_resistance:
+                breakout_index = i
+                continue
+            if c < opening_support:
+                breakdown_index = i
+                continue
+
+        # Opening resistance becomes a retest level after a confirmed breakout.
+        if breakout_index is not None and i > breakout_index:
+            if l <= opening_resistance and c > opening_resistance:
+                pending = {
+                    "direction": "CALL",
+                    "high": h,
+                    "low": l,
+                    "time": candle["timestamp"]
+                }
+                breakout_index = None
+                continue
+            # A close back below the level invalidates this breakout attempt.
+            if c < opening_resistance:
+                breakout_index = None
+
+        # Opening support becomes a retest level after a confirmed breakdown.
+        if breakdown_index is not None and i > breakdown_index:
+            if h >= opening_support and c < opening_support:
+                pending = {
+                    "direction": "PUT",
+                    "high": h,
+                    "low": l,
+                    "time": candle["timestamp"]
+                }
+                breakdown_index = None
+                continue
+            # A close back above the level invalidates this breakdown attempt.
+            if c > opening_support:
+                breakdown_index = None
+
+    return signals
+
+
 def find_opening_rejection_setups(day_df):
     """
     Opening-range support/resistance pullback strategy.
@@ -728,8 +839,13 @@ def find_opening_rejection_setups(day_df):
     return signals
 
 def get_all_setups(day_df):
-    # Preserve the existing strategy logic.
-    signals = find_setups(day_df) + find_opening_rejection_setups(day_df)
+    # Each engine is independent: mutable dynamic levels never overwrite
+    # the permanent first-candle levels used by the opening-level engine.
+    signals = (
+        find_setups(day_df)
+        + find_opening_rejection_setups(day_df)
+        + find_opening_level_breakout_retest_setups(day_df)
+    )
     signals = sorted(signals, key=lambda item: item["confirmation_time"])
     return signals[:3]
 
@@ -1386,19 +1502,23 @@ with tab_rules:
     - Opening-level setup confirmation must occur no later than the 10:05 candle timestamp.
     - Stop-loss = pullback/retest candle extreme; target = 1:4 risk/reward.
 
-    ### 7. After 10:05 AM: New Support / Resistance Retest
+    ### 7. Opening Candle Levels: Full-Day Breakout / Breakdown + Retest
 
-    - Stop using the opening candle's special pullback pattern.
-    - Continue identifying new dynamic support and resistance from price structure.
-    - Look for breakout/breakdown, retest, and confirmation for CALL / PUT signals.
+    - The first 09:15–09:25 candle high remains the permanent opening resistance for the entire day.
+    - The first 09:15–09:25 candle low remains the permanent opening support for the entire day.
+    - CALL: a completed candle must close above opening resistance; a later candle must retest that exact level and close above it; the next completed bullish candle must close above the retest candle high.
+    - PUT: a completed candle must close below opening support; a later candle must retest that exact level and close below it; the next completed bearish candle must close below the retest candle low.
+    - A close back inside the opening range before a valid retest invalidates that breakout/breakdown attempt.
+    - These opening levels are never changed by dynamic swing levels or broken-level tracking.
 
-    ### 7. Risk Management
+    ### 8. Dynamic Support / Resistance: Full-Day Breakout + Retest
 
-    - Risk / Reward = 1:4.
-    - CALL stop-loss = setup candle low.
-    - PUT stop-loss = setup candle high.
-    - Entry = confirmation candle close.
-    - Target = 4 times the risk distance.
+    - Independently identify new dynamic support and resistance from confirmed price swings throughout the day.
+    - Continue looking for dynamic resistance breakouts, support breakdowns, and retests for CALL / PUT signals.
+    - Dynamic level changes must not overwrite the permanent opening candle high and low.
+    - The existing opening-candle pullback pattern remains limited to its existing 10:05 AM cutoff.
+
+    ### 9. Risk Management
     """)
 
     st.warning(
