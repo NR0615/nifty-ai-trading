@@ -261,277 +261,182 @@ def completed_candles(df):
 
 
 
+def current_levels(day_df):
+    """Return the currently valid support/resistance for the live dashboard."""
+    if day_df.empty:
+        return None, None
+
+    df = day_df.sort_values("timestamp").reset_index(drop=True)
+    opening = df[
+        (df["timestamp"].dt.hour == 9) &
+        (df["timestamp"].dt.minute == 15)
+    ]
+    if opening.empty:
+        return None, None
+
+    first = opening.iloc[0]
+    support = float(first["low"])
+    resistance = float(first["high"])
+    cutoff = first["timestamp"].replace(hour=10, minute=45)
+
+    for i in range(2, len(df)):
+        candle_time = df.iloc[i]["timestamp"]
+        if candle_time < cutoff:
+            continue
+
+        left, middle, right = df.iloc[i - 2], df.iloc[i - 1], df.iloc[i]
+        if float(middle["high"]) > float(left["high"]) and float(middle["high"]) >= float(right["high"]):
+            resistance = float(middle["high"])
+        if float(middle["low"]) < float(left["low"]) and float(middle["low"]) <= float(right["low"]):
+            support = float(middle["low"])
+
+    return support, resistance
+
+
 def find_setups(day_df):
     if day_df.empty:
         return []
 
     df = day_df.sort_values("timestamp").reset_index(drop=True)
-
     opening = df[
         (df["timestamp"].dt.hour == 9) &
         (df["timestamp"].dt.minute == 15)
     ]
-
     if opening.empty:
         return []
 
     first_index = opening.index[0]
     first = df.iloc[first_index]
-
-    # Initial support and resistance from first candle wicks
     support = float(first["low"])
     resistance = float(first["high"])
-
-    breakout_index = None
-    breakdown_index = None
+    cutoff = first["timestamp"].replace(hour=10, minute=45)
 
     breakout_level = None
     breakdown_level = None
-
+    breakout_index = None
+    breakdown_index = None
     pending = None
     signals = []
 
-    # -----------------------------------------
-    # Main candle analysis
-    # -----------------------------------------
+    # Opening-candle directional bias: a green opening candle is a
+    # potential support-reversal CALL; a red candle is a potential
+    # resistance-reversal PUT. Confirmation is still required.
+    first_o, first_h = float(first["open"]), float(first["high"])
+    first_l, first_c = float(first["low"]), float(first["close"])
+    if first_c > first_o and first_c >= (first_h + first_l) / 2:
+        pending = {
+            "direction": "CALL", "type": "Opening candle bullish reversal",
+            "high": first_h, "low": first_l, "stop": first_l,
+            "time": first["timestamp"]
+        }
+    elif first_c < first_o and first_c <= (first_h + first_l) / 2:
+        pending = {
+            "direction": "PUT", "type": "Opening candle bearish reversal",
+            "high": first_h, "low": first_l, "stop": first_h,
+            "time": first["timestamp"]
+        }
 
     for i in range(first_index + 1, len(df)):
-
         candle = df.iloc[i]
+        o, h, l, c = map(float, (candle["open"], candle["high"], candle["low"], candle["close"]))
+        bullish, bearish = c > o, c < o
 
-        o = float(candle["open"])
-        h = float(candle["high"])
-        l = float(candle["low"])
-        c = float(candle["close"])
+        # Keep the opening candle's full wick levels fixed through 10:45.
+        # From 10:45 onward, refresh levels from confirmed three-candle swings.
+        if candle["timestamp"] >= cutoff and i >= first_index + 2:
+            left, middle, right = df.iloc[i - 2], df.iloc[i - 1], df.iloc[i]
+            if (float(middle["high"]) > float(left["high"]) and
+                    float(middle["high"]) >= float(right["high"])):
+                resistance = float(middle["high"])
+            if (float(middle["low"]) < float(left["low"]) and
+                    float(middle["low"]) <= float(right["low"])):
+                support = float(middle["low"])
 
-        bullish = c > o
-        bearish = c < o
-
-        # -----------------------------------------
-        # Identify confirmed swing levels
-        # One completed candle on each side
-        # -----------------------------------------
-
-        if i >= first_index + 2:
-
-            left = df.iloc[i - 2]
-            middle = df.iloc[i - 1]
-            right = df.iloc[i]
-
-            left_high = float(left["high"])
-            middle_high = float(middle["high"])
-            right_high = float(right["high"])
-
-            left_low = float(left["low"])
-            middle_low = float(middle["low"])
-            right_low = float(right["low"])
-
-            # Confirmed swing high = new resistance
-            if (
-                middle_high > left_high
-                and middle_high >= right_high
-                and breakout_index is None
-            ):
-                resistance = middle_high
-
-            # Confirmed swing low = new support
-            if (
-                middle_low < left_low
-                and middle_low <= right_low
-                and breakdown_index is None
-            ):
-                support = middle_low
-
-        # -----------------------------------------
-        # Confirm previous setup
-        # Confirmation only on next candle
-        # -----------------------------------------
-
+        # Confirm the retest/reversal with the next completed candle.
         if pending is not None:
-
-            if pending["direction"] == "CALL":
-
-                if bullish and c > pending["high"]:
-
-                    entry = c
-                    sl = pending["stop"]
-
-                    if sl < entry:
-
-                        signals.append({
-                            "signal": "CALL",
-                            "setup": pending["type"],
-                            "entry": entry,
-                            "stop": sl,
-                            "target": entry + RR * (entry - sl),
-                            "setup_time": pending["time"],
-                            "confirmation_time": candle["timestamp"],
-                            "support": support,
-                            "resistance": resistance
-                        })
-
-            elif pending["direction"] == "PUT":
-
-                if bearish and c < pending["low"]:
-
-                    entry = c
-                    sl = pending["stop"]
-
-                    if sl > entry:
-
-                        signals.append({
-                            "signal": "PUT",
-                            "setup": pending["type"],
-                            "entry": entry,
-                            "stop": sl,
-                            "target": entry - RR * (sl - entry),
-                            "setup_time": pending["time"],
-                            "confirmation_time": candle["timestamp"],
-                            "support": support,
-                            "resistance": resistance
-                        })
-
+            direction = pending["direction"]
+            confirmed = (
+                direction == "CALL" and bullish and c > pending["high"]
+            ) or (
+                direction == "PUT" and bearish and c < pending["low"]
+            )
+            if confirmed:
+                entry, sl = c, float(pending["stop"])
+                risk = entry - sl if direction == "CALL" else sl - entry
+                if risk > 0:
+                    signals.append({
+                        "signal": direction,
+                        "setup": pending["type"],
+                        "entry": entry,
+                        "stop": sl,
+                        "target": entry + RR * risk if direction == "CALL" else entry - RR * risk,
+                        "setup_time": pending["time"],
+                        "confirmation_time": candle["timestamp"],
+                        "support": support,
+                        "resistance": resistance
+                    })
             pending = None
             continue
 
-        # -----------------------------------------
-        # Resistance breakout
-        # Broken resistance becomes support
-        # -----------------------------------------
-
+        # Breakout / breakdown: the broken level changes its role.
         if breakout_index is None and breakdown_index is None:
-
             if c > resistance:
-
                 breakout_level = resistance
                 support = breakout_level
-
                 breakout_index = i
-                breakdown_index = None
-
                 continue
-
-            # -----------------------------------------
-            # Support breakdown
-            # Broken support becomes resistance
-            # -----------------------------------------
-
             if c < support:
-
                 breakdown_level = support
                 resistance = breakdown_level
-
                 breakdown_index = i
-                breakout_index = None
-
                 continue
 
-        # -----------------------------------------
-        # New support retest after breakout
-        # CALL setup
-        # -----------------------------------------
-
+        # Retest of broken resistance, now support -> CALL.
         if breakout_index is not None and i > breakout_index:
-
             if l <= breakout_level and c > breakout_level:
-
                 pending = {
                     "direction": "CALL",
-                    "type": "Resistance breakout - New support retest",
-                    "high": h,
-                    "low": l,
-                    "stop": l,
-                    "time": candle["timestamp"]
+                    "type": "Resistance breakout - support retest",
+                    "high": h, "low": l, "stop": l, "time": candle["timestamp"]
                 }
-
-                breakout_index = None
-                breakout_level = None
-
+                breakout_index, breakout_level = None, None
                 continue
-
-            # Failed breakout
             if c < breakout_level:
-
                 resistance = breakout_level
-                breakout_index = None
-                breakout_level = None
+                breakout_index, breakout_level = None, None
 
-        # -----------------------------------------
-        # New resistance retest after breakdown
-        # PUT setup
-        # -----------------------------------------
-
+        # Retest of broken support, now resistance -> PUT.
         if breakdown_index is not None and i > breakdown_index:
-
             if h >= breakdown_level and c < breakdown_level:
-
                 pending = {
                     "direction": "PUT",
-                    "type": "Support breakdown - New resistance retest",
-                    "high": h,
-                    "low": l,
-                    "stop": h,
-                    "time": candle["timestamp"]
+                    "type": "Support breakdown - resistance retest",
+                    "high": h, "low": l, "stop": h, "time": candle["timestamp"]
                 }
-
-                breakdown_index = None
-                breakdown_level = None
-
+                breakdown_index, breakdown_level = None, None
                 continue
-
-            # Failed breakdown
             if c > breakdown_level:
-
                 support = breakdown_level
-                breakdown_index = None
-                breakdown_level = None
+                breakdown_index, breakdown_level = None, None
 
-        # -----------------------------------------
-        # Dynamic support bounce = CALL
-        # -----------------------------------------
-
-        if (
-            l <= support
-            and c > support
-            and c <= resistance
-        ):
-
+        # Direct support bounce / resistance rejection, including pullback.
+        if l <= support and c > support and c <= resistance:
             pending = {
-                "direction": "CALL",
-                "type": "Dynamic support bounce",
-                "high": h,
-                "low": l,
-                "stop": l,
-                "time": candle["timestamp"]
+                "direction": "CALL", "type": "Support bounce / pullback retest",
+                "high": h, "low": l, "stop": l, "time": candle["timestamp"]
             }
-
             continue
 
-        # -----------------------------------------
-        # Dynamic resistance rejection = PUT
-        # -----------------------------------------
-
-        if (
-            h >= resistance
-            and c < resistance
-            and c >= support
-        ):
-
+        if h >= resistance and c < resistance and c >= support:
             pending = {
-                "direction": "PUT",
-                "type": "Dynamic resistance rejection",
-                "high": h,
-                "low": l,
-                "stop": h,
-                "time": candle["timestamp"]
+                "direction": "PUT", "type": "Resistance rejection / pullback retest",
+                "high": h, "low": l, "stop": h, "time": candle["timestamp"]
             }
-
             continue
 
     return signals
 
-               
-    
+
 # =========================================================
 # DAILY BACKTEST ENGINE
 # =========================================================
@@ -764,17 +669,7 @@ with tab_live:
                 signals = find_setups(today_df)
                 setup = signals[-1] if signals else None
 
-                opening = today_df[
-                    (today_df["timestamp"].dt.hour == 9) &
-                    (today_df["timestamp"].dt.minute == 15)
-                ]
-
-                if not opening.empty:
-                    support = float(opening.iloc[0]["low"])
-                    resistance = float(opening.iloc[0]["high"])
-                else:
-                    support = None
-                    resistance = None
+                support, resistance = current_levels(today_df)
 
                 if setup:
                     signal = setup["signal"]
@@ -1014,8 +909,9 @@ with tab_rules:
     ### 1. First Candle Support and Resistance
 
     - First 10-minute candle: 09:15–09:25.
-    - Full wick high = Resistance.
-    - Full wick low = Support.
+    - Full wick high = Resistance; full wick low = Support.
+    - Opening levels remain fixed through 10:45 AM.
+    - From 10:45 AM onward, confirmed swing highs/lows refresh resistance/support.
 
     ### 2. Support Bounce → CALL 🟢
 
@@ -1033,20 +929,21 @@ with tab_rules:
 
     ### 4. Resistance Breakout + Retest → CALL 🟢
 
-    - Candle closes above resistance.
-    - Later candle retests resistance.
+    - Candle closes above resistance; broken resistance becomes support.
+    - Later candle retests the new support.
     - Retest candle closes above resistance.
     - Next bullish confirmation candle closes above retest candle high.
 
     ### 5. Support Breakdown + Retest → PUT 🔴
 
-    - Candle closes below support.
-    - Later candle retests support.
+    - Candle closes below support; broken support becomes resistance.
+    - Later candle retests the new resistance.
     - Retest candle closes below support.
     - Next bearish confirmation candle closes below retest candle low.
 
     ### 6. Risk Management
 
+    - Opening candle direction can provide an initial reversal setup, but a completed confirmation candle is required.
     - Risk / Reward = 1:2.
     - CALL stop-loss = setup candle low.
     - PUT stop-loss = setup candle high.
