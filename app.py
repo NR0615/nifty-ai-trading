@@ -717,9 +717,90 @@ def find_opening_rejection_setups(day_df):
 
     return signals
 
+def find_first_candle_resistance_rejection_put(day_df):
+    """
+    Separate PUT strategy:
+    First 10-minute candle high is fixed resistance for this setup.
+    A strong bearish candle must reject that level. The very next
+    10-minute candle must break the rejection candle low to trigger PUT.
+    """
+    if day_df.empty:
+        return []
+
+    df = day_df.sort_values("timestamp").reset_index(drop=True)
+    opening = df[
+        (df["timestamp"].dt.hour == 9) &
+        (df["timestamp"].dt.minute == 15)
+    ]
+    if opening.empty:
+        return []
+
+    first = df.iloc[opening.index[0]]
+    opening_high = float(first["high"])
+    opening_low = float(first["low"])
+    opening_range = max(opening_high - opening_low, 0.0)
+    tolerance = max(opening_range * 0.05, 1.0)
+
+    signals = []
+
+    for i in range(opening.index[0] + 1, len(df) - 1):
+        rejection = df.iloc[i]
+        next_candle = df.iloc[i + 1]
+
+        o = float(rejection["open"])
+        h = float(rejection["high"])
+        l = float(rejection["low"])
+        c = float(rejection["close"])
+
+        candle_range = max(h - l, 0.0)
+        body_ratio = abs(c - o) / candle_range if candle_range > 0 else 0.0
+        close_position = (c - l) / candle_range if candle_range > 0 else 0.0
+
+        strong_bearish = (
+            c < o
+            and body_ratio >= 0.60
+            and close_position <= 0.25
+        )
+        rejects_first_resistance = (
+            h >= opening_high - tolerance
+            and c < opening_high
+            and c > opening_low
+        )
+
+        # The immediate next 10-minute candle must trade below
+        # the strong bearish rejection candle's low.
+        next_breaks_low = float(next_candle["low"]) < l
+
+        if strong_bearish and rejects_first_resistance and next_breaks_low:
+            entry = l
+            stop = h
+
+            if stop > entry:
+                signals.append({
+                    "signal": "PUT",
+                    "setup": "First-candle resistance - strong bearish rejection + next-candle low break",
+                    "entry": entry,
+                    "stop": stop,
+                    "target": entry - RR * (stop - entry),
+                    "setup_time": rejection["timestamp"],
+                    "confirmation_time": next_candle["timestamp"],
+                    "support": opening_low,
+                    "resistance": opening_high
+                })
+                # One signal per opening-resistance rejection sequence.
+                break
+
+    return signals
+
+
 def get_all_setups(day_df):
-    # Preserve all setup types, but allow no more than 3 signals per day.
-    signals = find_setups(day_df) + find_opening_rejection_setups(day_df)
+    # Keep existing strategies intact and add the first-candle resistance
+    # rejection PUT as an independent strategy.
+    signals = (
+        find_setups(day_df)
+        + find_opening_rejection_setups(day_df)
+        + find_first_candle_resistance_rejection_put(day_df)
+    )
     signals = sorted(signals, key=lambda item: item["confirmation_time"])
     return signals[:3]
 
@@ -1327,6 +1408,15 @@ with tab_rules:
     - Wick can touch or cross resistance.
     - Candle closes below resistance and inside the opening range.
     - Next completed bearish candle must close below the setup candle low.
+
+    ### 3A. First-Candle Resistance Rejection + Next-Candle Breakdown → PUT 🔴 (Separate Logic)
+
+    - First 10-minute candle (09:15–09:25) high remains the resistance for this setup.
+    - A later candle must approach/touch that resistance (within 5% of the opening range, minimum 1 point), close below it, and be strongly bearish.
+    - Strong bearish candle = body at least 60% of its range and close in the bottom 25% of its range.
+    - Only the immediately following 10-minute candle can confirm this setup, and it must trade below the rejection candle low.
+    - Entry = rejection candle low (breakdown trigger); stop-loss = rejection candle high; target uses the configured risk/reward ratio.
+    - This is an additional independent PUT strategy; existing signal logic is not replaced.
 
     ### 4. Resistance Breakout + Retest → CALL 🟢
 
