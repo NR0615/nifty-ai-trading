@@ -22,7 +22,7 @@ IST = ZoneInfo("Asia/Kolkata")
 API = "https://api.upstox.com"
 INSTRUMENT = "NSE_INDEX|Nifty 50"
 INTERVAL = 10
-RR = 3.0
+RR = 4.0
 
 # =========================================================
 # COLOURFUL DARK / LIGHT THEMES
@@ -1251,7 +1251,7 @@ with tab_rules:
     - PUT: price tests resistance, moves downward without reaching opening support, returns to resistance, then a strong bearish candle confirms by closing below the pullback candle low.
     - Strong candle = body at least 60% of its range and close in the outer 25% of its range.
     - Opening-level setup confirmation must occur no later than the 10:05 candle timestamp.
-    - Stop-loss = pullback/retest candle extreme; target = 1:2 risk/reward.
+    - Stop-loss = pullback/retest candle extreme; target = 1:4 risk/reward.
 
     ### 7. After 10:05 AM: New Support / Resistance Retest
 
@@ -1261,11 +1261,11 @@ with tab_rules:
 
     ### 7. Risk Management
 
-    - Risk / Reward = 1:2.
+    - Risk / Reward = 1:4.
     - CALL stop-loss = setup candle low.
     - PUT stop-loss = setup candle high.
     - Entry = confirmation candle close.
-    - Target = 2 times the risk distance.
+    - Target = 4 times the risk distance.
     """)
 
     st.warning(
