@@ -259,47 +259,29 @@ def completed_candles(df):
 # STRATEGY ENGINE
 # =========================================================
 
-def find_setup(day_df):
-    """
-    Returns the first valid confirmed setup of the day.
 
-    CALL:
-      1. Support bounce OR resistance breakout retest.
-      2. Later bullish confirmation candle.
-      3. Confirmation close above setup candle high.
-
-    PUT:
-      1. Resistance rejection OR support breakdown retest.
-      2. Later bearish confirmation candle.
-      3. Confirmation close below setup candle low.
-    """
-
+def find_setups(day_df):
     if day_df.empty:
-        return None
+        return []
 
     df = day_df.sort_values("timestamp").reset_index(drop=True)
 
-    # Opening candle must begin at 09:15.
     opening = df[
         (df["timestamp"].dt.hour == 9) &
         (df["timestamp"].dt.minute == 15)
     ]
 
     if opening.empty:
-        return None
+        return []
 
     first_index = opening.index[0]
-    first = df.iloc[first_index]
+    support = float(df.iloc[first_index]["low"])
+    resistance = float(df.iloc[first_index]["high"])
 
-    support = float(first["low"])
-    resistance = float(first["high"])
-
-    # Breakout / breakdown state
-    breakout_seen = False
-    breakdown_seen = False
-
-    # Setup candle waiting for confirmation
+    breakout_index = None
+    breakdown_index = None
     pending = None
+    signals = []
 
     for i in range(first_index + 1, len(df)):
         candle = df.iloc[i]
@@ -311,6 +293,118 @@ def find_setup(day_df):
 
         bullish = c > o
         bearish = c < o
+
+        # Confirm the previous setup using the next candle only.
+        if pending is not None:
+            if pending["direction"] == "CALL":
+                if bullish and c > pending["high"]:
+                    entry = c
+                    sl = pending["stop"]
+
+                    if sl < entry:
+                        signals.append({
+                            "signal": "CALL",
+                            "setup": pending["type"],
+                            "entry": entry,
+                            "stop": sl,
+                            "target": entry + RR * (entry - sl),
+                            "setup_time": pending["time"],
+                            "confirmation_time": candle["timestamp"],
+                            "support": support,
+                            "resistance": resistance
+                        })
+
+            elif pending["direction"] == "PUT":
+                if bearish and c < pending["low"]:
+                    entry = c
+                    sl = pending["stop"]
+
+                    if sl > entry:
+                        signals.append({
+                            "signal": "PUT",
+                            "setup": pending["type"],
+                            "entry": entry,
+                            "stop": sl,
+                            "target": entry - RR * (sl - entry),
+                            "setup_time": pending["time"],
+                            "confirmation_time": candle["timestamp"],
+                            "support": support,
+                            "resistance": resistance
+                        })
+
+            pending = None
+            continue
+
+        # Breakout must happen before a later retest candle.
+        if c > resistance:
+            breakout_index = i
+            breakdown_index = None
+            continue
+
+        if c < support:
+            breakdown_index = i
+            breakout_index = None
+            continue
+
+        # Resistance breakout followed by retest = CALL.
+        if breakout_index is not None and i > breakout_index:
+            if l <= resistance and c > resistance:
+                pending = {
+                    "direction": "CALL",
+                    "type": "Resistance breakout retest",
+                    "high": h,
+                    "low": l,
+                    "stop": l,
+                    "time": candle["timestamp"]
+                }
+                breakout_index = None
+                continue
+
+            if c < resistance:
+                breakout_index = None
+
+        # Support breakdown followed by retest = PUT.
+        if breakdown_index is not None and i > breakdown_index:
+            if h >= support and c < support:
+                pending = {
+                    "direction": "PUT",
+                    "type": "Support breakdown retest",
+                    "high": h,
+                    "low": l,
+                    "stop": h,
+                    "time": candle["timestamp"]
+                }
+                breakdown_index = None
+                continue
+
+            if c > support:
+                breakdown_index = None
+
+        # Support bounce = CALL.
+        if l <= support and support < c <= resistance:
+            pending = {
+                "direction": "CALL",
+                "type": "Support bounce",
+                "high": h,
+                "low": l,
+                "stop": l,
+                "time": candle["timestamp"]
+            }
+            continue
+
+        # Resistance rejection = PUT.
+        if h >= resistance and support <= c < resistance:
+            pending = {
+                "direction": "PUT",
+                "type": "Resistance rejection",
+                "high": h,
+                "low": l,
+                "stop": h,
+                "time": candle["timestamp"]
+            }
+            continue
+
+    return signals
 
         # ---------------------------------------------
         # Confirmation of a previous setup candle
@@ -521,7 +615,8 @@ def simulate_trade(day_df, setup):
         "Target": round(target, 2),
         "Exit Price": round(exit_price, 2),
         "Result": result,
-        "P&L Points": round(pnl, 2)
+        "P&L Points": round(pnl, 2),
+        "_exit_timestamp": exit_time
     }
 
 def run_backtest(df):
@@ -536,13 +631,31 @@ def run_backtest(df):
     for _, day_df in df.groupby("date", sort=True):
         day_df = day_df.sort_values("timestamp").reset_index(drop=True)
 
-        setup = find_setup(day_df)
+        setups = find_setups(day_df)
+        last_exit_time = None
 
-        if setup is not None:
+        for setup in setups:
+            entry_time = pd.Timestamp(setup["confirmation_time"])
+
+            # Do not open a new trade while the previous trade is active.
+            if last_exit_time is not None and entry_time <= last_exit_time:
+                continue
+
             trade = simulate_trade(day_df, setup)
-            trades.append(trade)
 
-    return pd.DataFrame(trades)
+            if trade:
+                trade["_exit_timestamp"] = pd.Timestamp(
+                    trade.pop("_exit_timestamp")
+                )
+                last_exit_time = trade["_exit_timestamp"]
+                trades.append(trade)
+
+    results = pd.DataFrame(trades)
+
+    if not results.empty:
+        results = results.drop(columns=["_exit_timestamp"], errors="ignore")
+
+    return results
 
 # =========================================================
 # CHART
@@ -660,7 +773,8 @@ with tab_live:
             if today_df.empty:
                 st.warning("No completed NIFTY candles available today.")
             else:
-                setup = find_setup(today_df)
+                signals = find_setups(today_df)
+                setup = signals[-1] if signals else None
 
                 opening = today_df[
                     (today_df["timestamp"].dt.hour == 9) &
