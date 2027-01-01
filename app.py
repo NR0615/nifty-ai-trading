@@ -22,7 +22,7 @@ IST = ZoneInfo("Asia/Kolkata")
 API = "https://api.upstox.com"
 INSTRUMENT = "NSE_INDEX|Nifty 50"
 INTERVAL = 10
-RR = 2.0
+RR = 3.0
 
 # =========================================================
 # COLOURFUL DARK / LIGHT THEMES
