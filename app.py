@@ -534,9 +534,9 @@ def find_setups(day_df):
     
 def find_opening_rejection_setups(day_df):
     """
-    Separate opening-candle rejection strategy.
-    Confirmation is the immediately following completed candle closing
-    beyond the rejection candle's extreme.
+    Opening-range support/resistance pullback strategy.
+    Opening levels are valid for this special pattern only through
+    the 10:05 candle timestamp. A strong confirmation candle is required.
     """
     if day_df.empty:
         return []
@@ -553,73 +553,129 @@ def find_opening_rejection_setups(day_df):
     first = df.iloc[first_index]
     opening_high = float(first["high"])
     opening_low = float(first["low"])
-    pending = None
+    opening_range = max(opening_high - opening_low, 0.0)
+    tolerance = max(opening_range * 0.05, 1.0)
+
+    # States: 0 = waiting for first move, 1 = waiting for return,
+    # 2 = waiting for strong confirmation.
+    call_state = 0
+    put_state = 0
+    call_pullback = None
+    put_pullback = None
     signals = []
 
     for i in range(first_index + 1, len(df)):
         candle = df.iloc[i]
+        ts = candle["timestamp"]
+
+        # Opening-candle pattern expires after the 10:05 candle timestamp.
+        if ts.time() > time(10, 5):
+            break
+
         o, h, l, c = map(float, (
             candle["open"], candle["high"], candle["low"], candle["close"]
         ))
+        candle_range = max(h - l, 0.0)
+        body = abs(c - o)
+        body_ratio = body / candle_range if candle_range > 0 else 0.0
+        close_position = (c - l) / candle_range if candle_range > 0 else 0.0
 
-        if pending is not None:
-            if pending["direction"] == "PUT":
-                if c < o and c < pending["break_level"]:
-                    entry, sl = c, pending["stop"]
-                    if sl > entry:
-                        signals.append({
-                            "signal": "PUT",
-                            "setup": "Opening candle resistance rejection",
-                            "entry": entry,
-                            "stop": sl,
-                            "target": entry - RR * (sl - entry),
-                            "setup_time": pending["time"],
-                            "confirmation_time": candle["timestamp"],
-                            "support": opening_low,
-                            "resistance": opening_high
-                        })
-            else:
-                if c > o and c > pending["break_level"]:
-                    entry, sl = c, pending["stop"]
-                    if sl < entry:
-                        signals.append({
-                            "signal": "CALL",
-                            "setup": "Opening candle support rejection",
-                            "entry": entry,
-                            "stop": sl,
-                            "target": entry + RR * (entry - sl),
-                            "setup_time": pending["time"],
-                            "confirmation_time": candle["timestamp"],
-                            "support": opening_low,
-                            "resistance": opening_high
-                        })
+        strong_bullish = (
+            c > o
+            and body_ratio >= 0.60
+            and close_position >= 0.75
+        )
+        strong_bearish = (
+            c < o
+            and body_ratio >= 0.60
+            and close_position <= 0.25
+        )
 
-            # A rejection setup is valid for the next candle only.
-            pending = None
-            continue
+        # CALL sequence:
+        # 1) Test/start near opening support and move upward without
+        #    reaching opening resistance.
+        # 2) Return to opening support.
+        # 3) Strong bullish candle closes above pullback candle high.
+        if call_state == 0:
+            if (
+                (abs(o - opening_low) <= tolerance or l <= opening_low + tolerance)
+                and c > opening_low
+                and h < opening_high
+                and c > o
+            ):
+                call_state = 1
 
-        # PUT: rejection from first candle's high.
-        if h >= opening_high and c < opening_high and c < o:
-            pending = {
-                "direction": "PUT",
-                "break_level": l,
-                "stop": h,
-                "time": candle["timestamp"]
-            }
-            continue
+        elif call_state == 1:
+            if l <= opening_low + tolerance and c > opening_low:
+                call_pullback = {
+                    "high": h,
+                    "low": l,
+                    "time": ts
+                }
+                call_state = 2
 
-        # CALL: rejection from first candle's low (mirror of PUT).
-        if l <= opening_low and c > opening_low and c > o:
-            pending = {
-                "direction": "CALL",
-                "break_level": h,
-                "stop": l,
-                "time": candle["timestamp"]
-            }
-            continue
+        elif call_state == 2:
+            if strong_bullish and c > call_pullback["high"]:
+                entry = c
+                sl = call_pullback["low"]
+                if sl < entry:
+                    signals.append({
+                        "signal": "CALL",
+                        "setup": "Opening support - return and strong bullish pullback",
+                        "entry": entry,
+                        "stop": sl,
+                        "target": entry + RR * (entry - sl),
+                        "setup_time": call_pullback["time"],
+                        "confirmation_time": ts,
+                        "support": opening_low,
+                        "resistance": opening_high
+                    })
+                call_state = 0
+                call_pullback = None
+
+        # PUT sequence (mirror image):
+        # 1) Test/start near opening resistance and move downward without
+        #    reaching opening support.
+        # 2) Return to opening resistance.
+        # 3) Strong bearish candle closes below pullback candle low.
+        if put_state == 0:
+            if (
+                (abs(o - opening_high) <= tolerance or h >= opening_high - tolerance)
+                and c < opening_high
+                and l > opening_low
+                and c < o
+            ):
+                put_state = 1
+
+        elif put_state == 1:
+            if h >= opening_high - tolerance and c < opening_high:
+                put_pullback = {
+                    "high": h,
+                    "low": l,
+                    "time": ts
+                }
+                put_state = 2
+
+        elif put_state == 2:
+            if strong_bearish and c < put_pullback["low"]:
+                entry = c
+                sl = put_pullback["high"]
+                if sl > entry:
+                    signals.append({
+                        "signal": "PUT",
+                        "setup": "Opening resistance - return and strong bearish pullback",
+                        "entry": entry,
+                        "stop": sl,
+                        "target": entry - RR * (sl - entry),
+                        "setup_time": put_pullback["time"],
+                        "confirmation_time": ts,
+                        "support": opening_low,
+                        "resistance": opening_high
+                    })
+                put_state = 0
+                put_pullback = None
 
     return signals
-
 
 def get_all_setups(day_df):
     # Preserve the existing strategy and append the independent new signals.
@@ -1188,16 +1244,20 @@ with tab_rules:
     - Retest candle closes below support.
     - Next bearish confirmation candle closes below retest candle low.
 
-    ### 6. Separate Opening Candle Rejection Strategy
+    ### 6. Opening Candle Support / Resistance Pullback (valid through 10:05 AM)
 
-    This strategy runs independently alongside the existing strategies.
+    - Opening 09:15 candle high = resistance; low = support.
+    - CALL: price tests support, moves upward without reaching opening resistance, returns to support, then a strong bullish candle confirms by closing above the pullback candle high.
+    - PUT: price tests resistance, moves downward without reaching opening support, returns to resistance, then a strong bearish candle confirms by closing below the pullback candle low.
+    - Strong candle = body at least 60% of its range and close in the outer 25% of its range.
+    - Opening-level setup confirmation must occur no later than the 10:05 candle timestamp.
+    - Stop-loss = pullback/retest candle extreme; target = 1:2 risk/reward.
 
-    - PUT: price reaches the first candle's high and a bearish candle closes below that resistance.
-    - The immediately following completed candle must be bearish and close below the rejection candle's low.
-    - CALL: price reaches the first candle's low and a bullish candle closes above that support.
-    - The immediately following completed candle must be bullish and close above the rejection candle's high.
-    - PUT stop-loss = rejection candle high; CALL stop-loss = rejection candle low.
-    - Entry = confirmation candle close; target = 1:2 risk/reward.
+    ### 7. After 10:05 AM: New Support / Resistance Retest
+
+    - Stop using the opening candle's special pullback pattern.
+    - Continue identifying new dynamic support and resistance from price structure.
+    - Look for breakout/breakdown, retest, and confirmation for CALL / PUT signals.
 
     ### 7. Risk Management
 
