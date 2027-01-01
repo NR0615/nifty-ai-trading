@@ -277,6 +277,7 @@ def find_setups(day_df):
     first_index = opening.index[0]
     first = df.iloc[first_index]
 
+    # First candle wick levels
     support = float(first["low"])
     resistance = float(first["high"])
 
@@ -286,6 +287,7 @@ def find_setups(day_df):
     signals = []
 
     for i in range(first_index + 1, len(df)):
+
         candle = df.iloc[i]
 
         o = float(candle["open"])
@@ -296,11 +298,17 @@ def find_setups(day_df):
         bullish = c > o
         bearish = c < o
 
-        # Confirm pending setup
+        # --------------------------------
+        # Confirm previous setup
+        # Only next candle is valid
+        # --------------------------------
+
         if pending is not None:
 
             if pending["direction"] == "CALL":
+
                 if bullish and c > pending["high"]:
+
                     entry = c
                     sl = pending["stop"]
 
@@ -318,7 +326,9 @@ def find_setups(day_df):
                         })
 
             elif pending["direction"] == "PUT":
+
                 if bearish and c < pending["low"]:
+
                     entry = c
                     sl = pending["stop"]
 
@@ -338,21 +348,32 @@ def find_setups(day_df):
             pending = None
             continue
 
-        # Breakout
+        # --------------------------------
+        # Breakout detection
+        # --------------------------------
+
         if c > resistance:
             breakout_index = i
             breakdown_index = None
             continue
 
-        # Breakdown
+        # --------------------------------
+        # Breakdown detection
+        # --------------------------------
+
         if c < support:
             breakdown_index = i
             breakout_index = None
             continue
 
+        # --------------------------------
         # Resistance breakout retest
+        # --------------------------------
+
         if breakout_index is not None and i > breakout_index:
+
             if l <= resistance and c > resistance:
+
                 pending = {
                     "direction": "CALL",
                     "type": "Resistance breakout retest",
@@ -361,15 +382,21 @@ def find_setups(day_df):
                     "stop": l,
                     "time": candle["timestamp"]
                 }
+
                 breakout_index = None
                 continue
 
             if c < resistance:
                 breakout_index = None
 
+        # --------------------------------
         # Support breakdown retest
+        # --------------------------------
+
         if breakdown_index is not None and i > breakdown_index:
+
             if h >= support and c < support:
+
                 pending = {
                     "direction": "PUT",
                     "type": "Support breakdown retest",
@@ -378,14 +405,19 @@ def find_setups(day_df):
                     "stop": h,
                     "time": candle["timestamp"]
                 }
+
                 breakdown_index = None
                 continue
 
             if c > support:
                 breakdown_index = None
 
-        # Support bounce
+        # --------------------------------
+        # Support bounce = CALL
+        # --------------------------------
+
         if l <= support and support < c <= resistance:
+
             pending = {
                 "direction": "CALL",
                 "type": "Support bounce",
@@ -394,10 +426,15 @@ def find_setups(day_df):
                 "stop": l,
                 "time": candle["timestamp"]
             }
+
             continue
 
-        # Resistance rejection
+        # --------------------------------
+        # Resistance rejection = PUT
+        # --------------------------------
+
         if h >= resistance and support <= c < resistance:
+
             pending = {
                 "direction": "PUT",
                 "type": "Resistance rejection",
@@ -406,148 +443,11 @@ def find_setups(day_df):
                 "stop": h,
                 "time": candle["timestamp"]
             }
+
             continue
 
     return signals
-
-
-        # ---------------------------------------------
-        # Confirmation of a previous setup candle
-        # ---------------------------------------------
-    if pending is not None:
-        if pending["direction"] == "CALL":
-            if bullish and c > pending["high"]:
-                    entry = c
-                    sl = pending["stop"]
-
-                    if sl < entry:
-                        return {
-                            "signal": "CALL",
-                            "setup": pending["type"],
-                            "entry": entry,
-                            "stop": sl,
-                            "target": entry + RR * (entry - sl),
-                            "setup_time": pending["time"],
-                            "confirmation_time": candle["timestamp"],
-                            "support": support,
-                            "resistance": resistance
-                        }
-
-            elif pending["direction"] == "PUT":
-                if bearish and c < pending["low"]:
-                    entry = c
-                    sl = pending["stop"]
-
-                    if sl > entry:
-                        return {
-                            "signal": "PUT",
-                            "setup": pending["type"],
-                            "entry": entry,
-                            "stop": sl,
-                            "target": entry - RR * (sl - entry),
-                            "setup_time": pending["time"],
-                            "confirmation_time": candle["timestamp"],
-                            "support": support,
-                            "resistance": resistance
-                        }
-
-            # Confirmation is only valid on the next candle.
-            pending = None
-
-        # ---------------------------------------------
-        # Breakout and breakdown detection
-        # ---------------------------------------------
-
-        if c > resistance:
-            breakout_seen = True
-
-        if c < support:
-            breakdown_seen = True
-
-        # ---------------------------------------------
-        # Resistance breakout + retest = CALL
-        # ---------------------------------------------
-
-        if (
-            breakout_seen
-            and l <= resistance
-            and c > resistance
-            and i > first_index
-        ):
-            pending = {
-                "direction": "CALL",
-                "type": "Resistance breakout retest",
-                "high": h,
-                "low": l,
-                "stop": l,
-                "time": candle["timestamp"]
-            }
-            breakout_seen = False
-            breakdown_seen = False
-            continue
-
-        # ---------------------------------------------
-        # Support breakdown + retest = PUT
-        # ---------------------------------------------
-
-        if (
-            breakdown_seen
-            and h >= support
-            and c < support
-            and i > first_index
-        ):
-            pending = {
-                "direction": "PUT",
-                "type": "Support breakdown retest",
-                "high": h,
-                "low": l,
-                "stop": h,
-                "time": candle["timestamp"]
-            }
-            breakout_seen = False
-            breakdown_seen = False
-            continue
-
-        # ---------------------------------------------
-        # Support bounce = CALL
-        # ---------------------------------------------
-
-        if (
-            l <= support
-            and c > support
-            and c <= resistance
-        ):
-            pending = {
-                "direction": "CALL",
-                "type": "Support bounce",
-                "high": h,
-                "low": l,
-                "stop": l,
-                "time": candle["timestamp"]
-            }
-            continue
-
-        # ---------------------------------------------
-        # Resistance rejection = PUT
-        # ---------------------------------------------
-
-        if (
-            h >= resistance
-            and c < resistance
-            and c >= support
-        ):
-            pending = {
-                "direction": "PUT",
-                "type": "Resistance rejection",
-                "high": h,
-                "low": l,
-                "stop": h,
-                "time": candle["timestamp"]
-            }
-            continue
-
-    return None
-
+    
 # =========================================================
 # DAILY BACKTEST ENGINE
 # =========================================================
