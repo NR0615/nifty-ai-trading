@@ -120,7 +120,7 @@ div.stButton > button {{
 # =========================================================
 
 st.title("📈 NIFTY AI TRADING")
-st.caption("NIFTY 50 | 10-Minute Support, Resistance & Retest System")
+st.caption("NIFTY 50 | 10-Minute Bearish Structure, Support Breakdown & Retest PUT System")
 
 now = datetime.now(IST)
 
@@ -294,6 +294,16 @@ def current_levels(day_df):
 
 
 def find_setups(day_df):
+    """
+    Bearish trend PUT strategy:
+    1) Opening-candle levels stay fixed until 10:45.
+    2) After 10:45, confirmed swing points define structure.
+    3) Require lower high + lower low structure.
+    4) Wait for a close below the latest swing support.
+    5) Broken support becomes resistance; wait for a retest rejection.
+    6) Enter PUT only after a subsequent bearish candle closes below
+       the retest candle low. SL = retest candle high; target = 1:2.
+    """
     if day_df.empty:
         return []
 
@@ -311,128 +321,96 @@ def find_setups(day_df):
     resistance = float(first["high"])
     cutoff = first["timestamp"].replace(hour=10, minute=45)
 
-    breakout_level = None
+    swing_highs = []
+    swing_lows = []
     breakdown_level = None
-    breakout_index = None
     breakdown_index = None
-    pending = None
+    pending_retest = None
     signals = []
-
-    # Opening-candle directional bias: a green opening candle is a
-    # potential support-reversal CALL; a red candle is a potential
-    # resistance-reversal PUT. Confirmation is still required.
-    first_o, first_h = float(first["open"]), float(first["high"])
-    first_l, first_c = float(first["low"]), float(first["close"])
-    if first_c > first_o and first_c >= (first_h + first_l) / 2:
-        pending = {
-            "direction": "CALL", "type": "Opening candle bullish reversal",
-            "high": first_h, "low": first_l, "stop": first_l,
-            "time": first["timestamp"]
-        }
-    elif first_c < first_o and first_c <= (first_h + first_l) / 2:
-        pending = {
-            "direction": "PUT", "type": "Opening candle bearish reversal",
-            "high": first_h, "low": first_l, "stop": first_h,
-            "time": first["timestamp"]
-        }
 
     for i in range(first_index + 1, len(df)):
         candle = df.iloc[i]
-        o, h, l, c = map(float, (candle["open"], candle["high"], candle["low"], candle["close"]))
-        bullish, bearish = c > o, c < o
+        h, l = float(candle["high"]), float(candle["low"])
+        c, o = float(candle["close"]), float(candle["open"])
+        bearish = c < o
 
-        # Keep the opening candle's full wick levels fixed through 10:45.
-        # From 10:45 onward, refresh levels from confirmed three-candle swings.
+        # Keep opening candle's wick levels fixed through 10:45 AM.
+        # Thereafter use only confirmed 3-candle swing points.
         if candle["timestamp"] >= cutoff and i >= first_index + 2:
             left, middle, right = df.iloc[i - 2], df.iloc[i - 1], df.iloc[i]
-            if (float(middle["high"]) > float(left["high"]) and
-                    float(middle["high"]) >= float(right["high"])):
-                resistance = float(middle["high"])
-            if (float(middle["low"]) < float(left["low"]) and
-                    float(middle["low"]) <= float(right["low"])):
-                support = float(middle["low"])
+            mh = float(middle["high"])
+            ml = float(middle["low"])
 
-        # Confirm the retest/reversal with the next completed candle.
-        if pending is not None:
-            direction = pending["direction"]
-            confirmed = (
-                direction == "CALL" and bullish and c > pending["high"]
-            ) or (
-                direction == "PUT" and bearish and c < pending["low"]
-            )
-            if confirmed:
-                entry, sl = c, float(pending["stop"])
-                risk = entry - sl if direction == "CALL" else sl - entry
+            if mh > float(left["high"]) and mh >= float(right["high"]):
+                swing_highs.append((i - 1, mh))
+                resistance = mh
+
+            if ml < float(left["low"]) and ml <= float(right["low"]):
+                swing_lows.append((i - 1, ml))
+                support = ml
+
+        # Confirmation after a resistance retest.
+        if pending_retest is not None:
+            if bearish and c < pending_retest["low"]:
+                entry = c
+                sl = pending_retest["high"]
+                risk = sl - entry
                 if risk > 0:
                     signals.append({
-                        "signal": direction,
-                        "setup": pending["type"],
+                        "signal": "PUT",
+                        "setup": "Bearish structure - support breakdown and resistance retest",
                         "entry": entry,
                         "stop": sl,
-                        "target": entry + RR * risk if direction == "CALL" else entry - RR * risk,
-                        "setup_time": pending["time"],
+                        "target": entry - RR * risk,
+                        "setup_time": pending_retest["time"],
                         "confirmation_time": candle["timestamp"],
                         "support": support,
                         "resistance": resistance
                     })
-            pending = None
+            pending_retest = None
             continue
 
-        # Breakout / breakdown: the broken level changes its role.
-        if breakout_index is None and breakdown_index is None:
-            if c > resistance:
-                breakout_level = resistance
-                support = breakout_level
-                breakout_index = i
-                continue
-            if c < support:
-                breakdown_level = support
-                resistance = breakdown_level
-                breakdown_index = i
-                continue
+        # Require two successive lower swing highs AND two successive
+        # lower swing lows before accepting a bearish structure.
+        bearish_structure = (
+            len(swing_highs) >= 2 and
+            len(swing_lows) >= 2 and
+            swing_highs[-1][1] < swing_highs[-2][1] and
+            swing_lows[-1][1] < swing_lows[-2][1]
+        )
 
-        # Retest of broken resistance, now support -> CALL.
-        if breakout_index is not None and i > breakout_index:
-            if l <= breakout_level and c > breakout_level:
-                pending = {
-                    "direction": "CALL",
-                    "type": "Resistance breakout - support retest",
-                    "high": h, "low": l, "stop": l, "time": candle["timestamp"]
-                }
-                breakout_index, breakout_level = None, None
-                continue
-            if c < breakout_level:
-                resistance = breakout_level
-                breakout_index, breakout_level = None, None
+        # A close below the latest confirmed swing low starts breakdown.
+        # Before the first post-10:45 swing low exists, opening support is used.
+        active_support = swing_lows[-1][1] if swing_lows else support
+        if (
+            candle["timestamp"] >= cutoff
+            and bearish_structure
+            and breakdown_index is None
+            and c < active_support
+        ):
+            breakdown_level = active_support
+            resistance = breakdown_level
+            breakdown_index = i
+            continue
 
-        # Retest of broken support, now resistance -> PUT.
+        # Broken support is now resistance. Wait for a pullback to it,
+        # a rejection close below it, then a separate bearish confirmation.
         if breakdown_index is not None and i > breakdown_index:
             if h >= breakdown_level and c < breakdown_level:
-                pending = {
-                    "direction": "PUT",
-                    "type": "Support breakdown - resistance retest",
-                    "high": h, "low": l, "stop": h, "time": candle["timestamp"]
+                pending_retest = {
+                    "high": h,
+                    "low": l,
+                    "time": candle["timestamp"]
                 }
-                breakdown_index, breakdown_level = None, None
+                breakdown_index = None
+                breakdown_level = None
                 continue
+
+            # If price reclaims the broken level, invalidate this breakdown.
             if c > breakdown_level:
                 support = breakdown_level
-                breakdown_index, breakdown_level = None, None
-
-        # Direct support bounce / resistance rejection, including pullback.
-        if l <= support and c > support and c <= resistance:
-            pending = {
-                "direction": "CALL", "type": "Support bounce / pullback retest",
-                "high": h, "low": l, "stop": l, "time": candle["timestamp"]
-            }
-            continue
-
-        if h >= resistance and c < resistance and c >= support:
-            pending = {
-                "direction": "PUT", "type": "Resistance rejection / pullback retest",
-                "high": h, "low": l, "stop": h, "time": candle["timestamp"]
-            }
-            continue
+                breakdown_index = None
+                breakdown_level = None
 
     return signals
 
@@ -913,40 +891,21 @@ with tab_rules:
     - Opening levels remain fixed through 10:45 AM.
     - From 10:45 AM onward, confirmed swing highs/lows refresh resistance/support.
 
-    ### 2. Support Bounce → CALL 🟢
+    ### 2. Bearish Trend Structure → PUT 🔴
 
-    - Price returns to support.
-    - Wick can touch or cross support.
-    - Candle closes above support and inside the opening range.
-    - Next completed bullish candle must close above the setup candle high.
+    - After 10:45 AM, identify confirmed swing highs and swing lows.
+    - Require the latest swing high to be lower than the previous swing high.
+    - Require the latest swing low to be lower than the previous swing low.
+    - Wait for a candle to close below the latest confirmed swing low.
+    - Broken support becomes new resistance.
+    - Wait for price to pull back to that resistance and close below it.
+    - The next completed bearish candle must close below the retest candle low.
+    - Only PUT signals are generated by this trend-structure strategy.
 
-    ### 3. Resistance Rejection → PUT 🔴
+    ### 3. Risk Management
 
-    - Price returns to resistance.
-    - Wick can touch or cross resistance.
-    - Candle closes below resistance and inside the opening range.
-    - Next completed bearish candle must close below the setup candle low.
-
-    ### 4. Resistance Breakout + Retest → CALL 🟢
-
-    - Candle closes above resistance; broken resistance becomes support.
-    - Later candle retests the new support.
-    - Retest candle closes above resistance.
-    - Next bullish confirmation candle closes above retest candle high.
-
-    ### 5. Support Breakdown + Retest → PUT 🔴
-
-    - Candle closes below support; broken support becomes resistance.
-    - Later candle retests the new resistance.
-    - Retest candle closes below support.
-    - Next bearish confirmation candle closes below retest candle low.
-
-    ### 6. Risk Management
-
-    - Opening candle direction can provide an initial reversal setup, but a completed confirmation candle is required.
     - Risk / Reward = 1:2.
-    - CALL stop-loss = setup candle low.
-    - PUT stop-loss = setup candle high.
+    - PUT stop-loss = retest candle high.
     - Entry = confirmation candle close.
     - Target = 2 times the risk distance.
     """)
