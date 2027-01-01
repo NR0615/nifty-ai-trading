@@ -1232,7 +1232,18 @@ with tab_backtest:
         m1, m2, m3 = st.columns(3)
         m1.metric("Total Trades", total)
         m2.metric("Win Rate", f"{win_rate:.2f}%")
-        m3.metric("Net Points", f"{net_points:.2f}")
+
+        net_color = "#10B981" if net_points > 0 else "#EF4444" if net_points < 0 else muted
+        net_sign = "+" if net_points > 0 else ""
+        m3.markdown(
+            f"""<div class="metric-card">
+                <div class="metric-label">Net Points</div>
+                <div style="color:{net_color};font-size:25px;font-weight:800;">
+                    {net_sign}{net_points:.2f}
+                </div>
+            </div>""",
+            unsafe_allow_html=True
+        )
 
         # Total points accumulated by winning and losing trades.
         winning_points = results.loc[
