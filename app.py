@@ -851,6 +851,31 @@ with tab_live:
                     "Refresh manually to update the analysis."
                 )
 
+                st.markdown("### 📋 Today's Confirmed Signals")
+
+                if signals:
+                    signal_table = pd.DataFrame([
+                        {
+                            "Signal": s["signal"],
+                            "Setup": s["setup"],
+                            "Entry Time": s["confirmation_time"].strftime("%H:%M"),
+                            "Entry": round(s["entry"], 2),
+                            "Stop Loss": round(s["stop"], 2),
+                            "Target": round(s["target"], 2)
+                        }
+                        for s in signals
+                    ])
+
+                    st.dataframe(
+                        signal_table,
+                        use_container_width=True,
+                        hide_index=True
+                    )
+
+                    st.metric("Total Signals Today", len(signals))
+                else:
+                    st.info("No confirmed signals yet.")
+
         except Exception as e:
             st.error(f"Live data error: {e}")
 
