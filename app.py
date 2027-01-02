@@ -1165,6 +1165,18 @@ def run_option_premium_backtest(df, token):
         return pd.DataFrame(), 0
 
     expiry_dates = get_expired_expiries(token)
+    if not expiry_dates:
+        raise ValueError("Upstox returned no expired NIFTY option expiry dates.")
+    earliest_supported = min(expiry_dates)
+    requested_first_date = pd.Timestamp(df["timestamp"].min()).date()
+    if requested_first_date < earliest_supported:
+        raise ValueError(
+            f"Upstox currently returns only about six months of expired NIFTY "
+            f"expiry history. Your selected range starts {requested_first_date}, "
+            f"but the earliest expiry currently available is {earliest_supported}. "
+            "Choose a more recent date range or use a data provider with older "
+            "expired-option history."
+        )
     work = df.copy()
     work["date"] = work["timestamp"].dt.date
     trades = []
