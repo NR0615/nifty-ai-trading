@@ -39,6 +39,12 @@ theme_choice = st.sidebar.radio(
 )
 st.session_state.theme = theme_choice
 
+strategy_mode = st.sidebar.radio(
+    "🧠 Strategy Engine",
+    ["Existing Strategy", "Combined Trend + S/R"],
+    index=0
+)
+
 if theme_choice == "Dark":
     bg = "#080F1F"
     panel = "#111D33"
@@ -162,7 +168,7 @@ hr {{ border-color: {border}; }}
 # =========================================================
 
 st.title("📈 NIFTY AI TRADING")
-st.caption("NIFTY 50 | 10-Minute Support, Resistance & Retest System")
+st.caption(f"NIFTY 50 | 10-Minute Support, Resistance & Retest System | Mode: {strategy_mode}")
 
 now = datetime.now(IST)
 
@@ -893,6 +899,184 @@ def get_all_setups(day_df):
     return signals[:3]
 
 
+
+# =========================================================
+# COMBINED TREND + SUPPORT / RESISTANCE STRATEGY (V1)
+# =========================================================
+
+def find_combined_setups(day_df):
+    """
+    Separate systematic strategy:
+    - Immutable first 10-minute candle support/resistance.
+    - Confirmed dynamic swing support/resistance.
+    - EMA20/EMA50 trend filter.
+    - Breakout/breakdown, retest, then strong confirmation.
+    - Structural stop and 1:3 target.
+    No option-premium assumptions: this engine is tested on NIFTY spot OHLC.
+    """
+    if day_df.empty:
+        return []
+
+    df = day_df.sort_values("timestamp").reset_index(drop=True).copy()
+    df["ema20"] = df["close"].ewm(span=20, adjust=False, min_periods=20).mean()
+    df["ema50"] = df["close"].ewm(span=50, adjust=False, min_periods=50).mean()
+
+    opening = df[
+        (df["timestamp"].dt.hour == 9) &
+        (df["timestamp"].dt.minute == 15)
+    ]
+    if opening.empty:
+        return []
+
+    first_index = int(opening.index[0])
+    opening_high = float(df.iloc[first_index]["high"])
+    opening_low = float(df.iloc[first_index]["low"])
+
+    dynamic_support = opening_low
+    dynamic_resistance = opening_high
+    pending_breakout = None
+    pending_retest = None
+    signals = []
+
+    def strong_bullish(o, h, l, c):
+        rng = h - l
+        return rng > 0 and c > o and (c - o) / rng >= 0.50 and (c - l) / rng >= 0.70
+
+    def strong_bearish(o, h, l, c):
+        rng = h - l
+        return rng > 0 and c < o and (o - c) / rng >= 0.50 and (c - l) / rng <= 0.30
+
+    for i in range(first_index + 1, len(df)):
+        row = df.iloc[i]
+        o, h, l, c = map(float, (row["open"], row["high"], row["low"], row["close"]))
+        ema20 = row["ema20"]
+        ema50 = row["ema50"]
+
+        # Do not trade until both moving averages have enough observations.
+        if pd.isna(ema20) or pd.isna(ema50):
+            continue
+
+        bullish_trend = c > float(ema20) and float(ema20) > float(ema50)
+        bearish_trend = c < float(ema20) and float(ema20) < float(ema50)
+
+        # Confirm the previous candle as a swing only after the right-hand
+        # candle (current candle) has completed. It becomes usable next bar.
+        if i >= first_index + 2:
+            left, middle, right = df.iloc[i - 2], df.iloc[i - 1], df.iloc[i]
+            if float(middle["high"]) > float(left["high"]) and float(middle["high"]) >= float(right["high"]):
+                dynamic_resistance = float(middle["high"])
+            if float(middle["low"]) < float(left["low"]) and float(middle["low"]) <= float(right["low"]):
+                dynamic_support = float(middle["low"])
+
+        # A retest candle is followed by a separate strong confirmation candle.
+        if pending_retest is not None:
+            p = pending_retest
+            if p["direction"] == "CALL" and bullish_trend and strong_bullish(o, h, l, c) and c > p["high"]:
+                entry, stop = c, p["low"]
+                if stop < entry:
+                    signals.append({
+                        "signal": "CALL", "setup": p["setup"],
+                        "entry": entry, "stop": stop,
+                        "target": entry + RR * (entry - stop),
+                        "setup_time": p["time"], "confirmation_time": row["timestamp"],
+                        "support": p["level"], "resistance": p["other_level"]
+                    })
+                pending_retest = None
+                continue
+            if p["direction"] == "PUT" and bearish_trend and strong_bearish(o, h, l, c) and c < p["low"]:
+                entry, stop = c, p["high"]
+                if stop > entry:
+                    signals.append({
+                        "signal": "PUT", "setup": p["setup"],
+                        "entry": entry, "stop": stop,
+                        "target": entry - RR * (stop - entry),
+                        "setup_time": p["time"], "confirmation_time": row["timestamp"],
+                        "support": p["other_level"], "resistance": p["level"]
+                    })
+                pending_retest = None
+                continue
+
+            # Cancel a pending retest if confirmation fails on the next candle.
+            pending_retest = None
+
+        if pending_breakout is not None:
+            p = pending_breakout
+            if p["direction"] == "CALL":
+                if l <= p["level"] and c > p["level"] and bullish_trend:
+                    pending_retest = {
+                        "direction": "CALL", "setup": p["setup"],
+                        "high": h, "low": l, "time": row["timestamp"],
+                        "level": p["level"], "other_level": dynamic_support
+                    }
+                    pending_breakout = None
+                    continue
+                if c < p["level"]:
+                    pending_breakout = None
+            else:
+                if h >= p["level"] and c < p["level"] and bearish_trend:
+                    pending_retest = {
+                        "direction": "PUT", "setup": p["setup"],
+                        "high": h, "low": l, "time": row["timestamp"],
+                        "level": p["level"], "other_level": dynamic_resistance
+                    }
+                    pending_breakout = None
+                    continue
+                if c > p["level"]:
+                    pending_breakout = None
+
+        # Test both permanent opening levels and confirmed dynamic levels.
+        # De-duplicate equal levels and choose the closest crossed level.
+        if bullish_trend:
+            levels = [
+                ("Opening resistance breakout + retest", opening_high),
+                ("Dynamic resistance breakout + retest", dynamic_resistance)
+            ]
+            crossed = [(name, level) for name, level in levels if c > level and float(row["open"]) <= level]
+            if crossed:
+                name, level = min(crossed, key=lambda x: abs(c - x[1]))
+                pending_breakout = {"direction": "CALL", "setup": name, "level": level}
+
+        elif bearish_trend:
+            levels = [
+                ("Opening support breakdown + retest", opening_low),
+                ("Dynamic support breakdown + retest", dynamic_support)
+            ]
+            crossed = [(name, level) for name, level in levels if c < level and float(row["open"]) >= level]
+            if crossed:
+                name, level = min(crossed, key=lambda x: abs(c - x[1]))
+                pending_breakout = {"direction": "PUT", "setup": name, "level": level}
+
+        # Trend-aligned pullback/rejection at the opening or dynamic levels.
+        if pending_breakout is None and pending_retest is None:
+            supports = [("Opening support bounce", opening_low), ("Dynamic support bounce", dynamic_support)]
+            resistances = [("Opening resistance rejection", opening_high), ("Dynamic resistance rejection", dynamic_resistance)]
+
+            if bullish_trend:
+                touched = [(name, level) for name, level in supports if l <= level and c > level]
+                if touched:
+                    name, level = max(touched, key=lambda x: x[1])
+                    pending_retest = {
+                        "direction": "CALL", "setup": name, "high": h, "low": l,
+                        "time": row["timestamp"], "level": level, "other_level": dynamic_resistance
+                    }
+            elif bearish_trend:
+                touched = [(name, level) for name, level in resistances if h >= level and c < level]
+                if touched:
+                    name, level = min(touched, key=lambda x: x[1])
+                    pending_retest = {
+                        "direction": "PUT", "setup": name, "high": h, "low": l,
+                        "time": row["timestamp"], "level": level, "other_level": dynamic_support
+                    }
+
+    return sorted(signals, key=lambda x: x["confirmation_time"])
+
+
+def get_setups_for_mode(day_df, strategy_mode):
+    if strategy_mode == "Combined Trend + S/R":
+        return find_combined_setups(day_df)
+    return get_all_setups(day_df)
+
+
 # =========================================================
 # DAILY BACKTEST ENGINE
 # =========================================================
@@ -982,7 +1166,7 @@ def simulate_trade(day_df, setup):
         "_exit_timestamp": exit_time
     }
 
-def run_backtest(df):
+def run_backtest(df, strategy_mode="Existing Strategy"):
     if df.empty:
         return pd.DataFrame()
 
@@ -994,7 +1178,7 @@ def run_backtest(df):
     for _, day_df in df.groupby("date", sort=True):
         day_df = day_df.sort_values("timestamp").reset_index(drop=True)
 
-        setups = get_all_setups(day_df)
+        setups = get_setups_for_mode(day_df, strategy_mode)
         last_exit_time = None
 
         for setup in setups:
@@ -1170,7 +1354,7 @@ with tab_live:
             if today_df.empty:
                 st.warning("No completed NIFTY candles available today.")
             else:
-                signals = get_all_setups(today_df)
+                signals = get_setups_for_mode(today_df, strategy_mode)
                 setup = signals[-1] if signals else None
 
                 opening = today_df[
@@ -1302,7 +1486,8 @@ with tab_backtest:
     st.subheader("📈 Historical Strategy Backtesting")
 
     st.info(
-        "Backtest uses NIFTY 50 spot points, not option premiums. "
+        "Backtest uses NIFTY 50 spot OHLC points, not option premiums. "
+        "Combined mode applies EMA20/EMA50 trend confirmation and 1:3 structural risk/reward. "
         "It excludes brokerage, taxes, slippage and option pricing."
     )
 
@@ -1388,7 +1573,7 @@ with tab_backtest:
                     st.warning("No historical candles found.")
                 else:
                     with st.spinner("Running strategy backtest..."):
-                        results = run_backtest(history)
+                        results = run_backtest(history, strategy_mode)
 
                     st.session_state.backtest_results = results
 
@@ -1452,6 +1637,19 @@ with tab_backtest:
         p1, p2 = st.columns(2)
         p1.metric("Total Winning Points", f"+{winning_points:.2f}")
         p2.metric("Total Losing Points", f"-{losing_points:.2f}")
+
+        gross_profit = float(results.loc[results["P&L Points"] > 0, "P&L Points"].sum())
+        gross_loss = abs(float(results.loc[results["P&L Points"] < 0, "P&L Points"].sum()))
+        profit_factor = gross_profit / gross_loss if gross_loss > 0 else float("inf") if gross_profit > 0 else 0.0
+        equity = results["P&L Points"].cumsum()
+        drawdown = equity - equity.cummax()
+        max_drawdown = abs(float(drawdown.min())) if not drawdown.empty else 0.0
+        expectancy = float(results["P&L Points"].mean()) if total else 0.0
+
+        q1, q2, q3 = st.columns(3)
+        q1.metric("Profit Factor", "∞" if profit_factor == float("inf") else f"{profit_factor:.2f}")
+        q2.metric("Max Drawdown (points)", f"{max_drawdown:.2f}")
+        q3.metric("Average P&L / Trade", f"{expectancy:+.2f}")
 
         m7, m8 = st.columns(2)
         m7.metric("CALL Trades", calls)
@@ -1578,6 +1776,24 @@ with tab_rules:
     - The existing opening-candle pullback pattern remains limited to its existing 10:05 AM cutoff.
 
     ### 9. Risk Management
+    """)
+
+    st.markdown("""
+    ### 10. Separate Combined Trend + Support / Resistance Strategy (V1)
+
+    - Select **Combined Trend + S/R** in the sidebar to use this engine.
+    - The original strategy remains available as **Existing Strategy**.
+    - Trend filter: bullish only when NIFTY close is above EMA20 and EMA20 is above EMA50; bearish only when close is below EMA20 and EMA20 is below EMA50.
+    - Levels: first 10-minute candle high/low remain fixed; confirmed swing highs/lows create separate dynamic resistance/support.
+    - CALL: bullish trend, breakout above opening or dynamic resistance, successful retest, then a strong bullish confirmation candle closing above the retest high.
+    - PUT: bearish trend, breakdown below opening or dynamic support, successful retest, then a strong bearish confirmation candle closing below the retest low.
+    - Pullback entries are allowed only when aligned with the EMA trend and confirmed at opening or dynamic support/resistance.
+    - Strong confirmation: candle body at least 50% of range and close in the outer 30% of the candle in the trade direction.
+    - Stop-loss: retest/setup candle extreme. Target: 3 times the spot-point risk (1:3).
+    - One open trade at a time in backtests. If stop and target are touched in the same candle, stop-loss is assumed first.
+    - This is a NIFTY spot signal/backtest model. It does not simulate ATM option premiums, option Greeks, spreads, or expiry effects.
+    - EMA values require sufficient prior candles; early signals may be filtered until EMA50 is available.
+    - No claim of profitability is made until tested on historical OHLC data and then forward-tested.
     """)
 
     st.warning(
