@@ -22,7 +22,7 @@ IST = ZoneInfo("Asia/Kolkata")
 API = "https://api.upstox.com"
 INSTRUMENT = "NSE_INDEX|Nifty 50"
 INTERVAL = 10
-RR = 4.0
+RR = 3.0
 
 # =========================================================
 # COLOURFUL DARK / LIGHT THEMES
@@ -1556,10 +1556,10 @@ with tab_rules:
     - CALL: price tests support, moves upward without reaching opening resistance, returns to support, then a strong bullish candle confirms by closing above the pullback candle high.
     - PUT: price tests resistance, moves downward without reaching opening support, returns to resistance, then a strong bearish candle confirms by closing below the pullback candle low.
     - Additional PUT: after the first candle, price starts near opening support, moves up to opening resistance, and a strong bearish candle rejects resistance while closing below it.
-    - For this additional PUT, stop-loss is the rejection candle high; target uses 1:4 risk/reward.
+    - For this additional PUT, stop-loss is the rejection candle high; target uses 1:3 risk/reward.
     - Strong candle = body at least 60% of its range and close in the outer 25% of its range.
     - Opening-level setup confirmation must occur no later than the 10:05 candle timestamp.
-    - Stop-loss = pullback/retest candle extreme; target = 1:4 risk/reward.
+    - Stop-loss = pullback/retest candle extreme; target = 1:3 risk/reward.
 
     ### 7. Opening Candle Levels: Full-Day Breakout / Breakdown + Retest
 
