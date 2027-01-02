@@ -899,25 +899,15 @@ def get_all_setups(day_df):
 def simulate_trade(day_df, setup):
     entry_time = pd.Timestamp(setup["confirmation_time"])
     entry = float(setup["entry"])
-    initial_stop = float(setup["stop"])
-    active_stop = initial_stop
+    stop = float(setup["stop"])
     target = float(setup["target"])
     direction = setup["signal"]
-
-    # 1R is the original distance between entry and initial stop.
-    risk = abs(entry - initial_stop)
-    if risk <= 0:
-        return None
-
-    # Track the best favorable price after entry. Once price reaches +1R,
-    # lock in 50% of the maximum open profit; the stop never moves backward.
-    best_favorable = entry
-    trailing_activated = False
 
     after_entry = day_df[
         day_df["timestamp"] > entry_time
     ].copy()
 
+    result = "EOD"
     exit_price = None
     exit_time = None
 
@@ -925,53 +915,42 @@ def simulate_trade(day_df, setup):
         high = float(candle["high"])
         low = float(candle["low"])
 
-        # Check the stop that was active before this candle. This avoids
-        # using the candle's high/low to move the stop and hit it in the
-        # same candle (an OHLC path cannot establish which happened first).
         if direction == "CALL":
-            stop_hit = low <= active_stop
+            stop_hit = low <= stop
             target_hit = high >= target
         else:
-            stop_hit = high >= active_stop
+            stop_hit = high >= stop
             target_hit = low <= target
 
-        # Conservative assumption if stop and target are both touched.
+        # Conservative assumption if both hit in same candle.
         if stop_hit:
-            exit_price = active_stop
+            result = "LOSS"
+            exit_price = stop
             exit_time = candle["timestamp"]
             break
 
         if target_hit:
+            result = "WIN"
             exit_price = target
             exit_time = candle["timestamp"]
             break
-
-        # Update the best favorable extreme only after existing exits
-        # have been checked. The new stop applies from the next candle.
-        if direction == "CALL":
-            best_favorable = max(best_favorable, high)
-            if best_favorable >= entry + risk:
-                trailing_activated = True
-                locked_profit_level = entry + (best_favorable - entry) * 0.20
-                active_stop = max(active_stop, locked_profit_level)
-        else:
-            best_favorable = min(best_favorable, low)
-            if best_favorable <= entry - risk:
-                trailing_activated = True
-                locked_profit_level = entry - (entry - best_favorable) * 0.20
-                active_stop = min(active_stop, locked_profit_level)
 
     if exit_price is None:
         last = day_df.iloc[-1]
         exit_price = float(last["close"])
         exit_time = last["timestamp"]
 
-    if direction == "CALL":
-        pnl = exit_price - entry
-    else:
-        pnl = entry - exit_price
+        if direction == "CALL":
+            pnl = exit_price - entry
+        else:
+            pnl = entry - exit_price
 
-    result = "WIN" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
+        result = "WIN" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
+
+    if result == "WIN":
+        pnl = abs(target - entry)
+    elif result == "LOSS":
+        pnl = -abs(entry - stop)
 
     return {
         "Date": entry_time.strftime("%Y-%m-%d"),
@@ -980,11 +959,9 @@ def simulate_trade(day_df, setup):
         "Entry Time": entry_time.strftime("%H:%M"),
         "Exit Time": exit_time.strftime("%H:%M"),
         "Entry": round(entry, 2),
-        "Initial Stop Loss": round(initial_stop, 2),
-        "Stop Loss": round(active_stop, 2),
+        "Stop Loss": round(stop, 2),
         "Target": round(target, 2),
         "Exit Price": round(exit_price, 2),
-        "Trailing SL Activated": "YES" if trailing_activated else "NO",
         "Result": result,
         "P&L Points": round(pnl, 2),
         "_exit_timestamp": exit_time
