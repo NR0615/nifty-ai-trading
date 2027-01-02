@@ -912,15 +912,20 @@ def simulate_trade(day_df, setup):
     target = float(setup["target"])
     direction = setup["signal"]
 
-    after_entry = day_df[
-        day_df["timestamp"] > entry_time
+    cutoff = entry_time.normalize() + pd.Timedelta(hours=14, minutes=45)
+
+    # Use only fully completed 10-minute candles up to the 2:45 PM cutoff.
+    # A candle stamped 14:35 ends at 14:45 and is the last eligible candle.
+    session_candles = day_df[
+        (day_df["timestamp"] > entry_time)
+        & (day_df["timestamp"] + pd.Timedelta(minutes=10) <= cutoff)
     ].copy()
 
     result = "EOD"
     exit_price = None
     exit_time = None
 
-    for _, candle in after_entry.iterrows():
+    for _, candle in session_candles.iterrows():
         high = float(candle["high"])
         low = float(candle["low"])
 
@@ -945,9 +950,21 @@ def simulate_trade(day_df, setup):
             break
 
     if exit_price is None:
-        last = day_df.iloc[-1]
-        exit_price = float(last["close"])
-        exit_time = last["timestamp"]
+        # If neither SL nor target is reached, close at the last completed
+        # candle close available by 2:45 PM, and classify by realized P&L.
+        if not session_candles.empty:
+            last = session_candles.iloc[-1]
+        else:
+            # No full post-entry candle before cutoff: use the entry price
+            # as a neutral exit rather than using any post-cutoff data.
+            last = None
+
+        if last is None:
+            exit_price = entry
+            exit_time = entry_time
+        else:
+            exit_price = float(last["close"])
+            exit_time = last["timestamp"] + pd.Timedelta(minutes=10)
 
         if direction == "CALL":
             pnl = exit_price - entry
@@ -1494,10 +1511,11 @@ with tab_backtest:
         )
 
         st.caption(
-            "If stop-loss and target are both touched in the same "
-            "10-minute candle, the backtest assumes stop-loss first. "
-            "Trades still open at the end of the day are closed at "
-            "the final available candle close."
+            "If stop-loss and target are both touched in the same 10-minute "
+            "candle, the backtest assumes stop-loss first. If neither is hit, "
+            "the trade is closed at the last fully completed 10-minute candle "
+            "at or before 2:45 PM IST; that exit is classified as WIN, LOSS or "
+            "BREAKEVEN from realized spot-point P&L."
         )
 
 # =========================================================
