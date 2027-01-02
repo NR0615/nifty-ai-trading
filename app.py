@@ -40,78 +40,120 @@ theme_choice = st.sidebar.radio(
 st.session_state.theme = theme_choice
 
 if theme_choice == "Dark":
-    bg = "#0B1220"
-    panel = "#172338"
-    text = "#F1F5F9"
-    muted = "#A7B4C8"
-    border = "#293B56"
+    bg = "#080F1F"
+    panel = "#111D33"
+    text = "#F4F7FF"
+    muted = "#9EACC4"
+    border = "#263957"
+    accent = "#38BDF8"
+    chart_grid = "#263957"
 else:
-    bg = "#F1F5F9"
+    bg = "#F3F7FF"
     panel = "#FFFFFF"
-    text = "#172033"
+    text = "#17243B"
     muted = "#64748B"
-    border = "#D8E1ED"
+    border = "#D7E3F2"
+    accent = "#0284C7"
+    chart_grid = "#DCE6F2"
 
 st.markdown(f"""
 <style>
 .stApp {{
-    background: {bg};
+    background:
+        radial-gradient(ellipse at 8% 0%, rgba(56,189,248,.10), transparent 34%),
+        radial-gradient(ellipse at 95% 8%, rgba(139,92,246,.09), transparent 30%),
+        {bg};
     color: {text};
 }}
-[data-testid="stHeader"] {{
-    background: transparent;
-}}
+[data-testid="stHeader"] {{ background: transparent; }}
 [data-testid="stSidebar"] {{
-    background: {panel};
+    background: linear-gradient(180deg, {panel}, {bg});
+    border-right: 1px solid {border};
 }}
-h1, h2, h3, p, label {{
-    color: {text};
-}}
+h1, h2, h3, p, label {{ color: {text}; }}
+h1 {{ letter-spacing: -0.035em; }}
 .metric-card {{
-    background: {panel};
+    background: linear-gradient(145deg, {panel}, rgba(56,189,248,.055));
     border: 1px solid {border};
-    border-radius: 15px;
-    padding: 17px;
+    border-radius: 18px;
+    padding: 18px;
     margin: 5px 0;
+    box-shadow: 0 8px 24px rgba(0,0,0,.10);
 }}
 .metric-label {{
     color: {muted};
-    font-size: 13px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: .07em;
+    text-transform: uppercase;
 }}
 .metric-value {{
     color: {text};
-    font-size: 25px;
+    font-size: 27px;
     font-weight: 800;
 }}
 .call-card {{
-    background: linear-gradient(135deg,#064E3B,#059669);
-    padding: 23px;
-    border-radius: 17px;
+    background: linear-gradient(120deg, #064E3B 0%, #059669 55%, #10B981 100%);
+    border: 1px solid rgba(110,231,183,.45);
+    padding: 25px;
+    border-radius: 20px;
     color: white;
     text-align: center;
+    box-shadow: 0 10px 30px rgba(16,185,129,.18);
 }}
 .put-card {{
-    background: linear-gradient(135deg,#7F1D1D,#DC2626);
-    padding: 23px;
-    border-radius: 17px;
+    background: linear-gradient(120deg, #7F1D1D 0%, #DC2626 55%, #F43F5E 100%);
+    border: 1px solid rgba(253,164,175,.45);
+    padding: 25px;
+    border-radius: 20px;
     color: white;
     text-align: center;
+    box-shadow: 0 10px 30px rgba(239,68,68,.18);
 }}
 .wait-card {{
-    background: linear-gradient(135deg,#78350F,#D97706);
-    padding: 23px;
-    border-radius: 17px;
+    background: linear-gradient(120deg, #78350F 0%, #D97706 55%, #F59E0B 100%);
+    border: 1px solid rgba(253,230,138,.45);
+    padding: 25px;
+    border-radius: 20px;
     color: white;
     text-align: center;
+    box-shadow: 0 10px 30px rgba(245,158,11,.16);
 }}
-.small-note {{
-    color: {muted};
-    font-size: 12px;
+.small-note {{ color: {muted}; font-size: 12px; }}
+div.stButton > button, div.stDownloadButton > button {{
+    border-radius: 12px;
+    font-weight: 750;
+    border: 1px solid {border};
+    transition: all .18s ease;
 }}
-div.stButton > button {{
-    border-radius: 10px;
+div.stButton > button[kind="primary"] {{
+    background: linear-gradient(110deg, #0284C7, #6366F1);
+    color: #FFFFFF;
+    border: 0;
+}}
+div.stButton > button:hover, div.stDownloadButton > button:hover {{
+    border-color: {accent};
+    box-shadow: 0 5px 18px rgba(56,189,248,.16);
+    transform: translateY(-1px);
+}}
+button[data-baseweb="tab"] {{
     font-weight: 700;
 }}
+button[data-baseweb="tab"][aria-selected="true"] {{
+    color: {accent};
+}}
+[data-testid="stMetric"] {{
+    background: {panel};
+    border: 1px solid {border};
+    border-radius: 15px;
+    padding: 13px 15px;
+}}
+[data-testid="stDataFrame"], [data-testid="stTable"] {{
+    border: 1px solid {border};
+    border-radius: 14px;
+    overflow: hidden;
+}}
+hr {{ border-color: {border}; }}
 </style>
 """, unsafe_allow_html=True)
 
