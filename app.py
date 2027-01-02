@@ -889,6 +889,18 @@ def get_all_setups(day_df):
         + find_opening_level_breakout_retest_setups(day_df)
     )
 
+    # Apply the configured percentage risk levels to NIFTY spot entry.
+    # CALL: SL 20% below entry, target at 150% of entry.
+    # PUT: SL 20% above entry, target at 50% of entry.
+    for setup in signals:
+        entry = float(setup["entry"])
+        if setup["signal"] == "CALL":
+            setup["stop"] = entry * 0.80
+            setup["target"] = entry * 1.50
+        else:  # PUT
+            setup["stop"] = entry * 1.20
+            setup["target"] = entry * 0.50
+
     signals = sorted(signals, key=lambda item: item["confirmation_time"])
     return signals[:3]
 
@@ -1578,6 +1590,11 @@ with tab_rules:
     - The existing opening-candle pullback pattern remains limited to its existing 10:05 AM cutoff.
 
     ### 9. Risk Management
+
+    - Backtest uses NIFTY spot prices, not option premiums.
+    - CALL stop-loss is 20% below entry (entry × 0.80); CALL target is 150% of entry (entry × 1.50).
+    - PUT stop-loss is 20% above entry (entry × 1.20); PUT target is 50% of entry (entry × 0.50).
+    - These are percentage levels on the NIFTY index itself, not percentage returns on an option premium.
     """)
 
     st.warning(
