@@ -889,18 +889,6 @@ def get_all_setups(day_df):
         + find_opening_level_breakout_retest_setups(day_df)
     )
 
-    # Apply the configured percentage risk levels to NIFTY spot entry.
-    # CALL: SL 20% below entry, target at 150% of entry.
-    # PUT: SL 20% above entry, target at 50% of entry.
-    for setup in signals:
-        entry = float(setup["entry"])
-        if setup["signal"] == "CALL":
-            setup["stop"] = entry * 0.80
-            setup["target"] = entry * 1.50
-        else:  # PUT
-            setup["stop"] = entry * 1.20
-            setup["target"] = entry * 0.50
-
     signals = sorted(signals, key=lambda item: item["confirmation_time"])
     return signals[:3]
 
@@ -1568,11 +1556,10 @@ with tab_rules:
     - CALL: price tests support, moves upward without reaching opening resistance, returns to support, then a strong bullish candle confirms by closing above the pullback candle high.
     - PUT: price tests resistance, moves downward without reaching opening support, returns to resistance, then a strong bearish candle confirms by closing below the pullback candle low.
     - Additional PUT: after the first candle, price starts near opening support, moves up to opening resistance, and a strong bearish candle rejects resistance while closing below it.
+    - For this additional PUT, stop-loss is the rejection candle high; target uses 1:4 risk/reward.
     - Strong candle = body at least 60% of its range and close in the outer 25% of its range.
     - Opening-level setup confirmation must occur no later than the 10:05 candle timestamp.
-    - After signal generation, percentage-based NIFTY spot stop-loss and target levels override structural candle extremes.
-    - CALL: stop-loss = 80% of entry; target = 150% of entry.
-    - PUT: stop-loss = 120% of entry; target = 50% of entry.
+    - Stop-loss = pullback/retest candle extreme; target = 1:4 risk/reward.
 
     ### 7. Opening Candle Levels: Full-Day Breakout / Breakdown + Retest
 
@@ -1591,11 +1578,6 @@ with tab_rules:
     - The existing opening-candle pullback pattern remains limited to its existing 10:05 AM cutoff.
 
     ### 9. Risk Management
-
-    - Backtest uses NIFTY spot prices, not option premiums.
-    - CALL stop-loss is 20% below entry (entry × 0.80); CALL target is 150% of entry (entry × 1.50).
-    - PUT stop-loss is 20% above entry (entry × 1.20); PUT target is 50% of entry (entry × 0.50).
-    - These are percentage levels on the NIFTY index itself, not percentage returns on an option premium.
     """)
 
     st.warning(
