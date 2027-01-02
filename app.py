@@ -889,14 +889,6 @@ def get_all_setups(day_df):
         + find_opening_level_breakout_retest_setups(day_df)
     )
 
-    # No new trade signals are allowed after 3:00 PM IST.
-    # A signal confirmed exactly at 3:00 PM is still allowed.
-    cutoff_time = time(15, 0)
-    signals = [
-        signal for signal in signals
-        if pd.Timestamp(signal["confirmation_time"]).time() <= cutoff_time
-    ]
-
     signals = sorted(signals, key=lambda item: item["confirmation_time"])
     return signals[:3]
 
@@ -912,13 +904,10 @@ def simulate_trade(day_df, setup):
     target = float(setup["target"])
     direction = setup["signal"]
 
-    cutoff = entry_time.normalize() + pd.Timedelta(hours=15, minutes=0)
-
-    # Use only fully completed 10-minute candles up to the 3:00 PM cutoff.
-    # A candle stamped 14:35 ends at 14:45 and is the last eligible candle.
+    # Keep monitoring the trade through all remaining candles of the day.
+    # If neither stop-loss nor target is reached, exit at the final candle close.
     session_candles = day_df[
-        (day_df["timestamp"] > entry_time)
-        & (day_df["timestamp"] + pd.Timedelta(minutes=10) <= cutoff)
+        day_df["timestamp"] > entry_time
     ].copy()
 
     result = "EOD"
@@ -950,13 +939,13 @@ def simulate_trade(day_df, setup):
             break
 
     if exit_price is None:
-        # If neither SL nor target is reached, close at the last completed
-        # candle close available by 3:00 PM, and classify by realized P&L.
+        # If neither SL nor target is reached, close at the final available
+        # candle close of the trading day and classify by realized P&L.
         if not session_candles.empty:
             last = session_candles.iloc[-1]
         else:
-            # No full post-entry candle before cutoff: use the entry price
-            # as a neutral exit rather than using any post-cutoff data.
+            # No post-entry candle is available: use the entry price
+            # as a neutral exit.
             last = None
 
         if last is None:
