@@ -909,8 +909,8 @@ def simulate_trade(day_df, setup):
     if risk <= 0:
         return None
 
-    # Track the best favorable price after entry. The trailing stop is
-    # activated at +1R (breakeven), then follows that extreme by 1R.
+    # Track the best favorable price after entry. Once price reaches +1R,
+    # lock in 50% of the maximum open profit; the stop never moves backward.
     best_favorable = entry
     trailing_activated = False
 
@@ -952,12 +952,14 @@ def simulate_trade(day_df, setup):
             best_favorable = max(best_favorable, high)
             if best_favorable >= entry + risk:
                 trailing_activated = True
-                active_stop = max(active_stop, entry, best_favorable - risk)
+                locked_profit_level = entry + (best_favorable - entry) * 0.50
+                active_stop = max(active_stop, locked_profit_level)
         else:
             best_favorable = min(best_favorable, low)
             if best_favorable <= entry - risk:
                 trailing_activated = True
-                active_stop = min(active_stop, entry, best_favorable + risk)
+                locked_profit_level = entry - (entry - best_favorable) * 0.50
+                active_stop = min(active_stop, locked_profit_level)
 
     if exit_price is None:
         last = day_df.iloc[-1]
