@@ -1007,204 +1007,6 @@ def run_backtest(df):
 
 
 # =========================================================
-# EXPIRED OPTION DATA (PREMIUM BACKTEST)
-# =========================================================
-
-UPSTOX_V2 = "https://api.upstox.com/v2"
-
-@st.cache_data(ttl=3600, show_spinner=False)
-def get_expired_expiries(token):
-    response = requests.get(
-        f"{UPSTOX_V2}/expired-instruments/expiries",
-        params={"instrument_key": INSTRUMENT},
-        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
-        timeout=30
-    )
-    if response.status_code in (401, 403) or "UDAPI1149" in response.text:
-        raise ValueError(
-            "Upstox expired-instrument data is restricted to the Upstox Plus plan. "
-            "Enable Plus access for this API, then refresh the app."
-        )
-    response.raise_for_status()
-    return sorted(pd.to_datetime(response.json().get("data", []), errors="coerce").dropna().date)
-
-@st.cache_data(ttl=86400, show_spinner=False)
-def get_expired_option_contracts(token, expiry_date):
-    response = requests.get(
-        f"{UPSTOX_V2}/expired-instruments/option/contract",
-        params={"instrument_key": INSTRUMENT, "expiry_date": expiry_date},
-        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
-        timeout=30
-    )
-    if response.status_code in (401, 403) or "UDAPI1149" in response.text:
-        raise ValueError(
-            "Upstox expired option contracts require the Upstox Plus plan."
-        )
-    response.raise_for_status()
-    return response.json().get("data", [])
-
-@st.cache_data(ttl=86400, show_spinner=False)
-def get_expired_option_candles(token, instrument_key, trade_date):
-    url = (
-        f"{UPSTOX_V2}/expired-instruments/historical-candle/"
-        f"{quote(instrument_key, safe='')}/5minute/{trade_date}/{trade_date}"
-    )
-    response = requests.get(
-        url,
-        headers={"Accept": "application/json", "Authorization": f"Bearer {token}"},
-        timeout=30
-    )
-    if response.status_code in (401, 403) or "UDAPI1149" in response.text:
-        raise ValueError(
-            "Upstox expired option candles require the Upstox Plus plan."
-        )
-    response.raise_for_status()
-    return normalize_candles(response.json().get("data", {}).get("candles", []))
-
-def simulate_option_premium_trade(token, setup, trade_date, expiry_dates):
-    direction = setup["signal"]
-    option_type = "CE" if direction == "CALL" else "PE"
-    spot_entry = float(setup["entry"])
-    entry_time = pd.Timestamp(setup["confirmation_time"])
-    # The confirmation candle is a 10-minute candle stamped with its start time.
-    # Enter on the first 5-minute option candle beginning after that candle closes.
-    option_entry_time = entry_time + pd.Timedelta(minutes=10)
-
-    eligible_expiries = [d for d in expiry_dates if d >= trade_date]
-    if not eligible_expiries:
-        return None, "No expired expiry date available for this session"
-
-    expiry_date = min(eligible_expiries)
-    contracts = get_expired_option_contracts(token, expiry_date)
-    matching = [
-        c for c in contracts
-        if c.get("instrument_type") == option_type
-        and c.get("instrument_key")
-        and c.get("strike_price") is not None
-    ]
-    if not matching:
-        return None, f"No {option_type} contracts returned for expiry {expiry_date}"
-
-    # Select the closest listed strike to NIFTY spot at signal confirmation.
-    contract = min(
-        matching,
-        key=lambda c: abs(float(c["strike_price"]) - spot_entry)
-    )
-    candles = get_expired_option_candles(
-        token, contract["instrument_key"], trade_date.isoformat()
-    )
-    if candles.empty:
-        return None, f"No 5-minute premium candles for {contract.get('trading_symbol', option_type)}"
-
-    candles = candles.sort_values("timestamp").reset_index(drop=True)
-    eligible = candles.index[candles["timestamp"] >= option_entry_time]
-    if len(eligible) == 0:
-        return None, "No option candle after the signal confirmation"
-
-    entry_idx = int(eligible[0])
-    entry_candle = candles.iloc[entry_idx]
-    entry_premium = float(entry_candle["open"])
-    if not pd.notna(entry_premium) or entry_premium <= 0:
-        return None, "Invalid option entry premium"
-
-    stop_premium = entry_premium * 0.80
-    target_premium = entry_premium * 3.00
-    exit_price = None
-    exit_time = None
-    result = "EOD"
-
-    for _, candle in candles.iloc[entry_idx:].iterrows():
-        low = float(candle["low"])
-        high = float(candle["high"])
-        stop_hit = low <= stop_premium
-        target_hit = high >= target_premium
-
-        # Conservative: if both levels occur in one 5-minute candle, assume SL first.
-        if stop_hit:
-            result = "LOSS"
-            exit_price = stop_premium
-            exit_time = candle["timestamp"]
-            break
-        if target_hit:
-            result = "WIN"
-            exit_price = target_premium
-            exit_time = candle["timestamp"]
-            break
-
-    if exit_price is None:
-        last = candles.iloc[-1]
-        exit_price = float(last["close"])
-        exit_time = last["timestamp"]
-        pnl = exit_price - entry_premium
-        result = "WIN" if pnl > 0 else "LOSS" if pnl < 0 else "BREAKEVEN"
-
-    pnl = float(exit_price) - entry_premium
-    return {
-        "Date": trade_date.isoformat(),
-        "Signal": direction,
-        "Setup": setup["setup"],
-        "Option": contract.get("trading_symbol", ""),
-        "Expiry": expiry_date.isoformat(),
-        "Strike": float(contract["strike_price"]),
-        "Lot Size": int(contract.get("lot_size") or 0),
-        "Signal Time": entry_time.strftime("%H:%M"),
-        "Entry Time": pd.Timestamp(candles.iloc[entry_idx]["timestamp"]).strftime("%H:%M"),
-        "Exit Time": pd.Timestamp(exit_time).strftime("%H:%M"),
-        "Entry Premium": round(entry_premium, 2),
-        "Stop Loss Premium": round(stop_premium, 2),
-        "Target Premium": round(target_premium, 2),
-        "Exit Premium": round(float(exit_price), 2),
-        "Result": result,
-        "P&L Points": round(pnl, 2),
-        "P&L %": round((pnl / entry_premium) * 100, 2),
-        "_exit_timestamp": pd.Timestamp(exit_time)
-    }, None
-
-def run_option_premium_backtest(df, token):
-    if df.empty:
-        return pd.DataFrame(), 0
-
-    expiry_dates = get_expired_expiries(token)
-    if not expiry_dates:
-        raise ValueError("Upstox returned no expired NIFTY option expiry dates.")
-    earliest_supported = min(expiry_dates)
-    requested_first_date = pd.Timestamp(df["timestamp"].min()).date()
-    if requested_first_date < earliest_supported:
-        raise ValueError(
-            f"Upstox currently returns only about six months of expired NIFTY "
-            f"expiry history. Your selected range starts {requested_first_date}, "
-            f"but the earliest expiry currently available is {earliest_supported}. "
-            "Choose a more recent date range or use a data provider with older "
-            "expired-option history."
-        )
-    work = df.copy()
-    work["date"] = work["timestamp"].dt.date
-    trades = []
-    skipped = 0
-
-    for trade_date, day_df in work.groupby("date", sort=True):
-        day_df = day_df.sort_values("timestamp").reset_index(drop=True)
-        setups = get_all_setups(day_df)
-        last_exit_time = None
-
-        for setup in setups:
-            signal_time = pd.Timestamp(setup["confirmation_time"])
-            if last_exit_time is not None and signal_time <= last_exit_time:
-                continue
-
-            trade, skip_reason = simulate_option_premium_trade(
-                token, setup, trade_date, expiry_dates
-            )
-            if trade is None:
-                skipped += 1
-                continue
-
-            last_exit_time = trade.pop("_exit_timestamp")
-            trades.append(trade)
-
-    return pd.DataFrame(trades), skipped
-
-# =========================================================
 # CHART
 # =========================================================
 
@@ -1484,26 +1286,10 @@ with tab_backtest:
 
     st.subheader("📈 Historical Strategy Backtesting")
 
-    backtest_mode = st.radio(
-        "Backtest Instrument",
-        ["Option Premium (ATM CE / PE)", "NIFTY Spot Points"],
-        horizontal=True,
-        index=0,
-        key="backtest_instrument_mode"
+    st.info(
+        "Backtest uses NIFTY 50 spot points, not option premiums. "
+        "It excludes brokerage, taxes, slippage and option pricing."
     )
-
-    if backtest_mode == "Option Premium (ATM CE / PE)":
-        st.info(
-            "Premium mode: existing NIFTY spot signals select the nearest ATM "
-            "CE for CALL or PE for PUT. Entry is the next available 5-minute "
-            "option candle open. Stop-loss is 20% below entry premium; target "
-            "is 200% profit (3× entry premium). Requires Upstox Plus expired data."
-        )
-    else:
-        st.info(
-            "Spot mode: backtest uses NIFTY 50 spot points and the strategy's "
-            "existing spot stop/target. It excludes brokerage, taxes and slippage."
-        )
 
     c1, c2 = st.columns(2)
 
@@ -1586,31 +1372,15 @@ with tab_backtest:
                 if history.empty:
                     st.warning("No historical candles found.")
                 else:
-                    if backtest_mode == "Option Premium (ATM CE / PE)":
-                        with st.spinner("Fetching expired ATM option contracts and 5-minute premium candles..."):
-                            results, skipped_premium = run_option_premium_backtest(history, token)
-                        st.session_state.backtest_skipped_premium = skipped_premium
-                        st.session_state.backtest_results_mode = "Option Premium (ATM CE / PE)"
-                    else:
-                        with st.spinner("Running NIFTY spot strategy backtest..."):
-                            results = run_backtest(history)
-                        st.session_state.backtest_skipped_premium = 0
-                        st.session_state.backtest_results_mode = "NIFTY Spot Points"
+                    with st.spinner("Running strategy backtest..."):
+                        results = run_backtest(history)
 
                     st.session_state.backtest_results = results
 
                     if results.empty:
-                        st.warning(
-                            "No completed option-premium trades were produced. "
-                            "Check Plus-plan access, available expiry history and option candle coverage."
-                        )
+                        st.warning("No valid confirmed trades found.")
                     else:
                         st.success("Backtest completed successfully!")
-                        if st.session_state.get("backtest_skipped_premium", 0):
-                            st.warning(
-                                f"{st.session_state.backtest_skipped_premium} signal(s) were skipped "
-                                "because matching contract or premium candle data was unavailable."
-                            )
 
             except Exception as e:
                 st.error(f"Backtest error: {e}")
@@ -1632,7 +1402,6 @@ with tab_backtest:
         win_rate = wins / total * 100
         net_points = results["P&L Points"].sum()
 
-        results_mode = st.session_state.get("backtest_results_mode", backtest_mode)
         st.markdown("### 📊 Performance Dashboard")
 
         m1, m2, m3 = st.columns(3)
@@ -1641,10 +1410,9 @@ with tab_backtest:
 
         net_color = "#10B981" if net_points > 0 else "#EF4444" if net_points < 0 else muted
         net_sign = "+" if net_points > 0 else ""
-        net_label = "Net Premium Points" if results_mode == "Option Premium (ATM CE / PE)" else "Net Points"
         m3.markdown(
             f"""<div class="metric-card">
-                <div class="metric-label">{net_label}</div>
+                <div class="metric-label">Net Points</div>
                 <div style="color:{net_color};font-size:25px;font-weight:800;">
                     {net_sign}{net_points:.2f}
                 </div>
@@ -1665,7 +1433,7 @@ with tab_backtest:
         m5.metric("Losing Trades", losses)
         m6.metric("Breakeven", breakeven)
 
-        st.markdown("### 🎯 Winning & Losing Premium Points" if results_mode == "Option Premium (ATM CE / PE)" else "### 🎯 Winning & Losing Points")
+        st.markdown("### 🎯 Winning & Losing Points")
         p1, p2 = st.columns(2)
         p1.metric("Total Winning Points", f"+{winning_points:.2f}")
         p2.metric("Total Losing Points", f"-{losing_points:.2f}")
@@ -1716,20 +1484,12 @@ with tab_backtest:
             use_container_width=True
         )
 
-        if results_mode == "Option Premium (ATM CE / PE)":
-            st.caption(
-                "Premium backtest uses actual 5-minute expired option OHLC candles. "
-                "If SL and target are both touched in one candle, SL is assumed first. "
-                "Open trades are closed at the final available option candle close. "
-                "P&L is premium points per unit, before brokerage, taxes and slippage; "
-                "lot size is shown separately."
-            )
-        else:
-            st.caption(
-                "If stop-loss and target are both touched in the same 10-minute candle, "
-                "the backtest assumes stop-loss first. Trades still open at the end of "
-                "the day are closed at the final available candle close."
-            )
+        st.caption(
+            "If stop-loss and target are both touched in the same "
+            "10-minute candle, the backtest assumes stop-loss first. "
+            "Trades still open at the end of the day are closed at "
+            "the final available candle close."
+        )
 
 # =========================================================
 # STRATEGY RULES TAB
