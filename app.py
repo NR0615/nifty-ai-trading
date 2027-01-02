@@ -952,13 +952,13 @@ def simulate_trade(day_df, setup):
             best_favorable = max(best_favorable, high)
             if best_favorable >= entry + risk:
                 trailing_activated = True
-                locked_profit_level = entry + (best_favorable - entry) * 0.50
+                locked_profit_level = entry + (best_favorable - entry) * 0.20
                 active_stop = max(active_stop, locked_profit_level)
         else:
             best_favorable = min(best_favorable, low)
             if best_favorable <= entry - risk:
                 trailing_activated = True
-                locked_profit_level = entry - (entry - best_favorable) * 0.50
+                locked_profit_level = entry - (entry - best_favorable) * 0.20
                 active_stop = min(active_stop, locked_profit_level)
 
     if exit_price is None:
