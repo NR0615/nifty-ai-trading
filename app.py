@@ -888,6 +888,15 @@ def get_all_setups(day_df):
         + find_opening_rejection_setups(day_df)
         + find_opening_level_breakout_retest_setups(day_df)
     )
+
+    # No new trade signals are allowed after 2:45 PM IST.
+    # A signal confirmed exactly at 2:45 PM is still allowed.
+    cutoff_time = time(14, 45)
+    signals = [
+        signal for signal in signals
+        if pd.Timestamp(signal["confirmation_time"]).time() <= cutoff_time
+    ]
+
     signals = sorted(signals, key=lambda item: item["confirmation_time"])
     return signals[:3]
 
